@@ -168,3 +168,14 @@ backend/MediScan.API/wwwroot/uploads/
 **/appsettings.Local.json
 **/.auth/
 **/.privacy/
+
+# -- Generated proposal/study files (local only) --
+*.docx
+fix_proposal.py
+generate_proposal*.py
+study_notes_work/
+docs/*.json
+docs/*.png
+docs/*.eml
+docs/DATA_ACCESS_REQUEST_DRAFTS.md
+docs/SCOLIOSIS_PERMISSION_REQUEST.eml

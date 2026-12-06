@@ -1,4 +1,4 @@
-name: 🟣 AI Server CI — FastAPI
+﻿name: 🟣 AI Server CI — FastAPI
 
 on:
   push:
@@ -13,7 +13,7 @@ on:
 
 jobs:
   lint-and-test:
-    name: Lint & Syntax Check
+    name: Lint, Syntax & Unit Tests
     runs-on: ubuntu-latest
 
     steps:
@@ -27,25 +27,37 @@ jobs:
           cache: "pip"
           cache-dependency-path: ai-server/requirements.txt
 
-      - name: Install dependencies (CPU-only torch for CI speed)
+      - name: Install core dependencies
         working-directory: ai-server
         run: |
           pip install --upgrade pip
-          pip install torch==2.4.1+cpu torchvision==0.19.1+cpu \
-            --index-url https://download.pytorch.org/whl/cpu
-          pip install fastapi uvicorn pydantic pydantic-settings \
-            python-multipart structlog ruff pytest pytest-asyncio httpx pillow opencv-python-headless \
-            requests scipy scikit-learn openpyxl==3.1.5
+          pip install \
+            fastapi uvicorn pydantic pydantic-settings \
+            python-multipart structlog \
+            pytest pytest-asyncio httpx \
+            pillow opencv-python-headless \
+            numpy requests scipy scikit-learn \
+            openpyxl==3.1.5
 
-      - name: Preview safety tests
+      - name: Install PyTorch CPU (Python 3.11 compatible)
+        working-directory: ai-server
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -c "import torch; print('torch', torch.__version__)"
+
+      - name: Run all unit tests
         working-directory: ai-server
         run: python -m unittest discover -s tests -v
+        env:
+          AI_API_KEY: ci-test-key
 
       - name: Ruff lint
         working-directory: ai-server
-        run: ruff check . --select E,F,W --ignore E501
+        run: |
+          pip install ruff
+          ruff check . --select E,F,W --ignore E501
 
-      - name: Syntax check all modules
+      - name: Syntax check core modules
         working-directory: ai-server
         run: |
           python -c "
@@ -69,18 +81,16 @@ jobs:
           print('All syntax OK')
           "
 
-      - name: Import check (FastAPI app loads without errors)
+      - name: Import check
         working-directory: ai-server
         run: |
           python -c "
-          import sys
-          sys.path.insert(0, '.')
+          import sys; sys.path.insert(0, '.')
           from config import get_settings
           s = get_settings()
           print(f'Config OK: {s.app_name} v{s.app_version}')
           from utils.response_utils import build_response, DetectionResponse
           print('Utils OK')
-          print('All imports verified')
           "
         env:
           AI_API_KEY: ci-test-key
@@ -103,6 +113,14 @@ jobs:
           docker run -d --name test-ai \
             -e AI_API_KEY=test-key \
             mediscan-ai:${{ github.sha }}
-          sleep 10
-          docker logs test-ai | head -20
+          for attempt in $(seq 1 15); do
+            if docker exec test-ai curl --fail --silent http://localhost:8000/health/live; then
+              echo ""; echo "AI server healthy"
+              docker rm -f test-ai
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs test-ai
           docker rm -f test-ai
+          exit 1
