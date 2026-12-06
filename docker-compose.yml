@@ -59,6 +59,7 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT:    Development
       ASPNETCORE_URLS:           http://+:8080
+      Database__Provider:        postgresql
       ConnectionStrings__DefaultConnection: >
         Host=postgres;Port=5432;Database=mediscan_db;
         Username=mediscan_user;Password=mediscan_pass
@@ -70,13 +71,19 @@ services:
       AiServer__ApiKey: internal-dev-key
       Azure__StorageConnectionString: ""
       Azure__ContainerName: mediscan-scans
+      Authentication__Otp__DatabasePath: /app/.auth/verification.db
+      Authentication__DataProtection__KeyDirectory: /app/.auth/keys
+    volumes:
+      - api_auth:/app/.auth
+      - api_privacy:/app/.privacy
+      - api_uploads:/app/wwwroot/uploads
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:8080/api/v1/health || exit 1"]
+      test: ["CMD-SHELL", "curl -f http://localhost:8080/api/v1/health/ready || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -98,7 +105,7 @@ services:
     volumes:
       - ./ai-server/models:/app/models   # Mount trained models
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:8000/health || exit 1"]
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/health/live || exit 1"]
       interval: 30s
       timeout: 15s
       retries: 3
@@ -125,6 +132,12 @@ volumes:
   postgres_data:
     driver: local
   redis_data:
+    driver: local
+  api_auth:
+    driver: local
+  api_uploads:
+    driver: local
+  api_privacy:
     driver: local
 
 # ── Networks ─────────────────────────────────────────────────

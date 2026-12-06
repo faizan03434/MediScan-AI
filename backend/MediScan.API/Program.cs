@@ -12,6 +12,13 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using Serilog;
+using MediScan.API.Services;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.DataProtection;
+using System.Security.Cryptography.X509Certificates;
+using MediScan.Operations;
+using MediScan.Operations.Privacy;
 
 // ─────────────────────────────────────────────
 // Bootstrap Serilog early
@@ -22,7 +29,17 @@ Log.Logger = new LoggerConfiguration()
 
 try
 {
-    var builder = WebApplication.CreateBuilder(args);
+    var initializeDatabase = args.Contains("--initialize-database");
+    var provisionAdmin = args.Contains("--provision-admin");
+    if (initializeDatabase && provisionAdmin) throw new InvalidOperationException("Run initialization and administrator provisioning as separate maintenance steps.");
+    var builder = WebApplication.CreateBuilder(args.Where(a => a is not ("--initialize-database" or "--provision-admin")).ToArray());
+    // Local secrets are deliberately excluded from version control. Environment overrides win.
+    builder.Configuration.AddJsonFile("appsettings.Local.json", optional: true, reloadOnChange: true)
+        .AddInMemoryCollection(EnvFileConfiguration.Read(Path.Combine(builder.Environment.ContentRootPath, ".env")))
+        .AddEnvironmentVariables();
+    if (!builder.Environment.IsDevelopment()) ProductionConfiguration.Validate(builder.Configuration);
+    using var runtimeLease = initializeDatabase || provisionAdmin ? RuntimeLease.Maintenance(builder.Environment.ContentRootPath)
+        : RuntimeLease.Shared(builder.Environment.ContentRootPath);
 
     // ─── Serilog ───────────────────────────────
     builder.Host.UseSerilog((ctx, lc) => lc
@@ -32,24 +49,9 @@ try
     // ─── Database ──────────────────────────────
     // Auto-select: SQLite for dev (no PostgreSQL password needed), PostgreSQL for prod
     var connStr = builder.Configuration.GetConnectionString("DefaultConnection") ?? "";
-    var useSqlite = connStr.StartsWith("Data Source=") || connStr.Contains(".db") ||
-                    builder.Configuration["Database:Provider"] == "sqlite";
-
     builder.Services.AddDbContext<AppDbContext>(options =>
     {
-        if (useSqlite)
-        {
-            var sqlitePath = connStr.Replace("Data Source=", "").Replace(";", "").Trim();
-            if (string.IsNullOrEmpty(sqlitePath) || !connStr.Contains("="))
-                sqlitePath = Path.Combine(builder.Environment.ContentRootPath, "mediscan_dev.db");
-            options.UseSqlite($"Data Source={sqlitePath}");
-            Log.Information("Database: SQLite at {Path}", sqlitePath);
-        }
-        else
-        {
-            options.UseNpgsql(connStr);
-            Log.Information("Database: PostgreSQL");
-        }
+        DatabaseOptions.Configure(options, connStr, builder.Configuration["Database:Provider"], builder.Environment.ContentRootPath);
     });
 
     // ─── Identity ──────────────────────────────
@@ -77,6 +79,13 @@ try
     })
     .AddJwtBearer(options =>
     {
+        options.Events = new JwtBearerEvents { OnTokenValidated = async context => {
+            var userManager = context.HttpContext.RequestServices.GetRequiredService<UserManager<ApplicationUser>>();
+            var id = context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+            var user = id == null ? null : await userManager.FindByIdAsync(id);
+            if (user?.IsActive != true || context.Principal?.FindFirst("sst")?.Value != user.SecurityStamp)
+                context.Fail("Session invalidated. Sign in again.");
+        }};
         options.TokenValidationParameters = new TokenValidationParameters
         {
             ValidateIssuer = true,
@@ -91,6 +100,53 @@ try
     });
 
     builder.Services.AddAuthorization();
+    builder.Services.AddRateLimiter(options => {
+        options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+        options.AddPolicy("auth", context => RateLimitPartition.GetFixedWindowLimiter(
+            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions { PermitLimit = 30,
+                Window = TimeSpan.FromMinutes(10), QueueLimit = 0 }));
+        options.AddPolicy("capture", context => RateLimitPartition.GetFixedWindowLimiter(
+            context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? "unauthenticated",
+            _ => new FixedWindowRateLimiterOptions { PermitLimit = 120,
+                Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+        options.AddPolicy("account-export", context => RateLimitPartition.GetFixedWindowLimiter(
+            context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? "unauthenticated",
+            _ => new FixedWindowRateLimiterOptions { PermitLimit = 120,
+                Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    });
+    builder.Services.AddSingleton(TimeProvider.System);
+    var keyDirectory = builder.Configuration["Authentication:DataProtection:KeyDirectory"]
+        ?? Path.Combine(builder.Environment.ContentRootPath, ".auth", "keys");
+    Directory.CreateDirectory(keyDirectory);
+    var protection = builder.Services.AddDataProtection().SetApplicationName("MediScan.Auth")
+        .PersistKeysToFileSystem(new DirectoryInfo(keyDirectory));
+    var protectionCertificate = builder.Configuration["Authentication:DataProtection:CertificatePath"];
+    if (!string.IsNullOrWhiteSpace(protectionCertificate))
+        protection.ProtectKeysWithCertificate(X509CertificateLoader.LoadPkcs12FromFile(protectionCertificate,
+            builder.Configuration["Authentication:DataProtection:CertificatePassword"]));
+    else if (OperatingSystem.IsWindows()) protection.ProtectKeysWithDpapi();
+    else if (!builder.Environment.IsDevelopment())
+        throw new InvalidOperationException("Configure a Data Protection certificate before running outside development on this platform.");
+    builder.Services.AddSingleton<IEmailOtpStore>(sp => DatabaseOptions.IsSqlite(connStr, builder.Configuration["Database:Provider"])
+        ? new PersistentEmailOtpStore(builder.Configuration["Authentication:Otp:DatabasePath"] ?? Path.Combine(builder.Environment.ContentRootPath, ".auth", "verification.db"),
+            sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<IDataProtectionProvider>())
+        : new PostgresEmailOtpStore(connStr, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<IDataProtectionProvider>()));
+    builder.Services.AddScoped<IVerificationEmailSender, SmtpEmailSender>();
+    builder.Services.AddSingleton<IGoogleIdentityVerifier, GoogleIdentityVerifier>();
+    builder.Services.AddScoped<AccountAccessService>();
+    builder.Services.AddScoped<AccountDeletionService>();
+    builder.Services.AddSingleton<IDeletionLedger>(sp => new DeletionLedger(
+        builder.Configuration["Privacy:DeletionLedgerPath"] ?? Path.Combine(builder.Environment.ContentRootPath, ".privacy", "deletions.db"),
+        sp.GetRequiredService<IDataProtectionProvider>()));
+    builder.Services.AddScoped<AccountDeletionProcessor>();
+    builder.Services.AddHostedService<AccountDeletionWorker>();
+    builder.Services.AddScoped<DeletedRecordPurger>();
+    if (builder.Configuration.GetValue<bool>("DataRetention:DeletedRecordPurgeEnabled"))
+        builder.Services.AddHostedService<DeletedRecordPurgeWorker>();
+    builder.Services.AddHttpClient("capture-guide", client => client.Timeout = TimeSpan.FromSeconds(10));
+    builder.Services.AddHttpClient("image-storage", client => client.Timeout = TimeSpan.FromSeconds(30));
+    builder.Services.AddHttpClient("readiness", client => client.Timeout = TimeSpan.FromSeconds(3));
 
     // ─── CORS ──────────────────────────────────
     builder.Services.AddCors(options =>
@@ -99,7 +155,11 @@ try
         {
             var origins = builder.Configuration.GetSection("AllowedOrigins").Get<string[]>()
                           ?? new[] { "http://localhost:19006", "http://localhost:3000" };
-            policy.WithOrigins(origins)
+            if (builder.Environment.IsDevelopment())
+                policy.SetIsOriginAllowed(origin => Uri.TryCreate(origin, UriKind.Absolute, out var uri)
+                    && uri.Scheme == "http" && uri.Port == 8081);
+            else policy.WithOrigins(origins);
+            policy
                   .AllowAnyHeader()
                   .AllowAnyMethod()
                   .AllowCredentials();
@@ -107,6 +167,7 @@ try
     });
 
     // ─── Application Services ──────────────────
+    builder.Services.AddHttpClient<IDocumentOcrService, DocumentOcrService>(client => client.Timeout = TimeSpan.FromSeconds(90));
     builder.Services.AddScoped<IAuthService, AuthService>();
     builder.Services.AddScoped<IAuditService, AuditService>();
     builder.Services.AddScoped<IDoctorService, DoctorService>();
@@ -116,14 +177,15 @@ try
         var connStr = config["Azure:StorageConnectionString"] ?? "";
 
         // Auto-select: Azure Blob if configured, local disk otherwise
-        if (!string.IsNullOrWhiteSpace(connStr))
-            return new AzureBlobStorageService(config);
-        else
-            return new LocalStorageService(
+        IStorageService rawStorage = !string.IsNullOrWhiteSpace(connStr)
+            ? new AzureBlobStorageService(config)
+            : new LocalStorageService(
                 config,
                 sp.GetRequiredService<Microsoft.AspNetCore.Hosting.IWebHostEnvironment>(),
                 sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<LocalStorageService>>()
             );
+        return new AccountStorageService(new SanitizedImageStorageService(rawStorage,
+            sp.GetRequiredService<IHttpClientFactory>().CreateClient("image-storage"), config), sp.GetRequiredService<AppDbContext>());
     });
     builder.Services.AddScoped<IScanService, ScanService>();
     builder.Services.AddScoped<IMedicationService, MedicationService>();
@@ -157,6 +219,8 @@ try
         {
             options.JsonSerializerOptions.PropertyNamingPolicy =
                 System.Text.Json.JsonNamingPolicy.CamelCase;
+            options.JsonSerializerOptions.Converters.Add(
+                new System.Text.Json.Serialization.JsonStringEnumConverter());
         });
 
     // ─── Swagger ───────────────────────────────
@@ -201,6 +265,38 @@ try
     var app = builder.Build();
     // ─────────────────────────────────────────────
 
+    if (initializeDatabase)
+    {
+        using var scope = app.Services.CreateScope();
+        var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await database.Database.MigrateAsync();
+        var roles = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole>>();
+        foreach (var role in new[] { "User", "Doctor", "Admin" })
+            if (!await roles.RoleExistsAsync(role))
+            {
+                var result = await roles.CreateAsync(new IdentityRole(role));
+                if (!result.Succeeded) throw new InvalidOperationException("Role provisioning failed.");
+            }
+        _ = scope.ServiceProvider.GetRequiredService<IDeletionLedger>().Snapshot();
+        Log.Information("Database initialized. No demo accounts were created.");
+        return;
+    }
+
+    if (provisionAdmin)
+    {
+        using var scope = app.Services.CreateScope();
+        var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        if ((await database.Database.GetPendingMigrationsAsync()).Any())
+            throw new InvalidOperationException("Apply database migrations before provisioning the initial administrator.");
+        await InitialAdministratorProvisioner.ProvisionAsync(database,
+            scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>(),
+            Environment.GetEnvironmentVariable("MEDISCAN_BOOTSTRAP_ADMIN_EMAIL") ?? "",
+            Environment.GetEnvironmentVariable("MEDISCAN_BOOTSTRAP_ADMIN_PASSWORD") ?? "",
+            Environment.GetEnvironmentVariable("MEDISCAN_BOOTSTRAP_EMAIL_VERIFIED") == "true");
+        Log.Information("Initial administrator provisioned. No password or token is written to logs.");
+        return;
+    }
+
     // Run migrations + seed on startup (dev only)
     if (app.Environment.IsDevelopment())
     {
@@ -213,11 +309,14 @@ try
         await DatabaseSeeder.SeedAsync(db, userManager, roleManager, seedLogger);
     }
 
-    app.UseMiddleware<ExceptionMiddleware>();
+    using (var privacyScope = app.Services.CreateScope())
+        await privacyScope.ServiceProvider.GetRequiredService<AccountDeletionProcessor>().RecoverLedgerIntentsAsync(CancellationToken.None);
+
     app.UseSerilogRequestLogging();
+    app.UseMiddleware<ExceptionMiddleware>();
 
     // Serve local uploaded files in development
-    app.UseStaticFiles();
+    // Medical uploads are served only by the authenticated, owner-scoped MediaController.
 
     if (app.Environment.IsDevelopment())
     {
@@ -225,18 +324,21 @@ try
         app.UseSwaggerUI(c => c.SwaggerEndpoint("/swagger/v1/swagger.json", "MediScan AI v1"));
     }
 
-    app.UseHttpsRedirection();
+    if (!app.Environment.IsDevelopment()) app.UseHttpsRedirection();
     app.UseCors("MediScanPolicy");
     app.UseAuthentication();
     app.UseAuthorization();
+    app.UseRateLimiter();
     app.MapControllers();
 
     Log.Information("🚀 MediScan AI API starting on {Environment}", app.Environment.EnvironmentName);
     await app.RunAsync();
 }
+catch (HostAbortedException) { /* EF design-time host discovery. */ }
 catch (Exception ex)
 {
     Log.Fatal(ex, "Application startup failed");
+    Environment.ExitCode = 1;
 }
 finally
 {
