@@ -1,10 +1,8 @@
-# ============================================================
+﻿# ============================================================
 # MediScan AI — .gitignore
 # ============================================================
 
-# ──────────────────────────────────────────────
-# SECRETS & ENVIRONMENT — Never commit these!
-# ──────────────────────────────────────────────
+# ── SECRETS & ENVIRONMENT ────────────────────────────────────
 .env
 .env.*
 *.env
@@ -19,30 +17,22 @@ secrets.json
 **/*.pem
 **/credentials.json
 
-# ──────────────────────────────────────────────
-# .NET / C#
-# ──────────────────────────────────────────────
+# ── .NET / C# ─────────────────────────────────────────────────
 **/bin/
 **/obj/
 *.user
 *.suo
-*.userosscache
-*.sln.docstates
-*.vs/
 .vs/
 _ReSharper*/
 *.[Rr]e[Ss]harper
 *.DotSettings.user
 project.lock.json
-project.fragment.lock.json
 artifacts/
 **/TestResults/
 **/coverage/
 *.ncrunchproject
 
-# ──────────────────────────────────────────────
-# Python / FastAPI / AI Server
-# ──────────────────────────────────────────────
+# ── Python / FastAPI / AI Server ──────────────────────────────
 __pycache__/
 *.py[cod]
 *$py.class
@@ -66,27 +56,23 @@ htmlcov/
 coverage.xml
 *.cover
 
-# AI Model files (large — store in Azure Blob / DVC)
+# ── AI Model files (store in Azure Blob / DVC) ─────────────────
 ai-server/models/*.pt
 ai-server/models/*.pth
 ai-server/models/*.onnx
 ai-server/models/*.h5
 ai-server/models/*.pb
 ai-server/training/runs/
-ai-server/training/datasets/
+ai-server/datasets/
 
-# ──────────────────────────────────────────────
-# Node.js / React Native / Expo
-# ──────────────────────────────────────────────
+# ── Node.js / React Native / Expo ─────────────────────────────
 node_modules/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-.pnpm-debug.log*
 .npm
+.npm-cache/
 .yarn/cache
-.yarn/unplugged
-.yarn/build-state.yml
 .pnp.*
 
 # Expo
@@ -99,14 +85,10 @@ apps/web-admin/.next/
 apps/web-admin/out/
 apps/web-admin/dist/
 
-# ──────────────────────────────────────────────
-# Docker
-# ──────────────────────────────────────────────
+# ── Docker ────────────────────────────────────────────────────
 docker-compose.override.yml
 
-# ──────────────────────────────────────────────
-# OS Generated
-# ──────────────────────────────────────────────
+# ── OS Generated ──────────────────────────────────────────────
 .DS_Store
 .DS_Store?
 ._*
@@ -116,9 +98,7 @@ ehthumbs.db
 Thumbs.db
 desktop.ini
 
-# ──────────────────────────────────────────────
-# IDEs & Editors
-# ──────────────────────────────────────────────
+# ── IDEs & Editors ────────────────────────────────────────────
 .vscode/settings.json
 .vscode/launch.json
 .idea/
@@ -130,22 +110,51 @@ desktop.ini
 !.vscode/extensions.json
 !.vscode/tasks.json
 
-# ──────────────────────────────────────────────
-# Logs
-# ──────────────────────────────────────────────
+# ── Logs ──────────────────────────────────────────────────────
 logs/
 *.log
 *.log.*
 
-# ──────────────────────────────────────────────
-# Azure / Terraform
-# ──────────────────────────────────────────────
+# ── Azure / Terraform ─────────────────────────────────────────
 infrastructure/**/*.tfstate
 infrastructure/**/*.tfstate.backup
 infrastructure/**/.terraform/
 infrastructure/**/*.tfvars
 !infrastructure/**/*.tfvars.example
 
-# Local preview and npm cache
-.npm-cache/
+# ── Local generated files (proposal docs, study notes) ────────
+*.docx
+fix_proposal.py
+generate_proposal*.py
+study_notes_work/
 .preview/
+
+# ── Local research result JSON/logs (not for version control) ─
+docs/*.json
+docs/*.png
+docs/*.eml
+docs/DATA_ACCESS_REQUEST_DRAFTS.md
+docs/SCOLIOSIS_PERMISSION_REQUEST.eml
+
+ai-server/yolov8n.pt
+backend/MediScan.API/.auth/
+backend/MediScan.API/*.db
+backend/**/*.db
+apps/mobile/expo-env.d.ts
+
+# SQLite WAL/SHM temp files
+*.db-shm
+*.db-wal
+
+# Local appsettings overrides
+appsettings.Local.json
+**/appsettings.Local.json
+
+# wwwroot uploads (local storage fallback)
+**/wwwroot/uploads/
+
+# Root package-lock (not a node package)
+/package-lock.json
+
+# ai-server models directory contents (large files)
+ai-server/models/
