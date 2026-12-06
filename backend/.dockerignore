@@ -1,0 +1,17 @@
+**/bin
+**/obj
+**/.env
+**/.env.*
+**/appsettings.Local.json
+**/.auth
+**/.privacy
+**/*.db
+**/*.db-*
+**/wwwroot/uploads
+**/logs
+**/*.log
+**/*.pfx
+**/*.key
+**/*.pem
+.git
+.vs
