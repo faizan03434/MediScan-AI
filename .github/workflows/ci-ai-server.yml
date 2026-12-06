@@ -49,7 +49,7 @@ jobs:
         working-directory: ai-server
         run: python -m unittest discover -s tests -v
         env:
-          AI_API_KEY: ci-test-key
+          AI_API_KEY: internal-dev-key
 
       - name: Ruff lint
         working-directory: ai-server
@@ -93,7 +93,7 @@ jobs:
           print('Utils OK')
           "
         env:
-          AI_API_KEY: ci-test-key
+          AI_API_KEY: internal-dev-key
 
   docker-build:
     name: Docker Build Check
