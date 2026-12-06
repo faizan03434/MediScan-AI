@@ -145,3 +145,7 @@ infrastructure/**/*.tfstate.backup
 infrastructure/**/.terraform/
 infrastructure/**/*.tfvars
 !infrastructure/**/*.tfvars.example
+
+# Local preview and npm cache
+.npm-cache/
+.preview/
