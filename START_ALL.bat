@@ -24,7 +24,7 @@ echo AI Server:         http://localhost:8000
 echo Admin Dashboard:   http://localhost:5173
 echo Mobile App:        Check Expo terminal for QR code
 echo.
-echo Database:          backend\MediScan.API\mediscan.db
+echo Database:          backend\MediScan.API\mediscan_dev.db
 echo Images:            storage\scans\
 echo ============================================
 pause
