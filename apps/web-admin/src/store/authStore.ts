@@ -19,9 +19,14 @@ const useAuthStore = create<AuthState>((set) => ({
 
   login: async (email, password) => {
     set({ isLoading: true });
-    const result = await adminService.login(email, password);
-    saveToken(result.accessToken);
-    set({ user: result.user, isAuthenticated: true, isLoading: false });
+    try {
+      const result = await adminService.login(email, password);
+      saveToken(result.accessToken);
+      set({ user: result.user, isAuthenticated: true, isLoading: false });
+    } catch (error) {
+      set({ isLoading: false });
+      throw error;
+    }
   },
 
   logout: () => {
