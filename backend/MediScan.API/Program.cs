@@ -154,11 +154,29 @@ try
         options.AddPolicy("MediScanPolicy", policy =>
         {
             var origins = builder.Configuration.GetSection("AllowedOrigins").Get<string[]>()
-                          ?? new[] { "http://localhost:19006", "http://localhost:3000" };
+                          ?? new[] { "http://localhost:19006", "http://localhost:3000", "http://localhost:5173" };
+            
             if (builder.Environment.IsDevelopment())
-                policy.SetIsOriginAllowed(origin => Uri.TryCreate(origin, UriKind.Absolute, out var uri)
-                    && uri.Scheme == "http" && uri.Port == 8081);
-            else policy.WithOrigins(origins);
+            {
+                // Allow Expo mobile app (8081), React admin (5173), and configured origins
+                policy.SetIsOriginAllowed(origin => 
+                {
+                    if (Uri.TryCreate(origin, UriKind.Absolute, out var uri))
+                    {
+                        // Allow localhost with ports 8081 (Expo) or 5173 (Admin) or any configured origin
+                        if (uri.Host == "localhost" && (uri.Port == 8081 || uri.Port == 5173 || uri.Port == 3000 || uri.Port == 19006))
+                            return true;
+                        // Also check configured origins
+                        return origins.Contains(origin);
+                    }
+                    return false;
+                });
+            }
+            else
+            {
+                policy.WithOrigins(origins);
+            }
+            
             policy
                   .AllowAnyHeader()
                   .AllowAnyMethod()
