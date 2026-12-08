@@ -1,5 +1,4 @@
-﻿import torch
-from pathlib import Path
+﻿from pathlib import Path
 import json
 
 # Load retina model

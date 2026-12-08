@@ -42,7 +42,7 @@ jobs:
       - name: Install PyTorch CPU (Python 3.11 compatible)
         working-directory: ai-server
         run: |
-          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install torch==2.4.1 torchvision==0.19.1 --index-url https://download.pytorch.org/whl/cpu
           python -c "import torch; print('torch', torch.__version__)"
 
       - name: Run all unit tests
