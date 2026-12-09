@@ -88,8 +88,9 @@ public sealed class SnapshotArchive
                 {
                     if (entry.FullName == ManifestName) continue;
                     var name = entry.FullName;
-                    if (name != manifest.DatabasePath && name != ".auth/verification.db" && !name.StartsWith(".auth/keys/", StringComparison.Ordinal)
+                    if ((name != manifest.DatabasePath && name != ".auth/verification.db" && !name.StartsWith(".auth/keys/", StringComparison.Ordinal)
                         && !name.StartsWith("wwwroot/uploads/", StringComparison.Ordinal) && !name.StartsWith("restore-configuration/", StringComparison.Ordinal))
+                        || name.Split('/').Any(p => p == ".."))
                         throw new InvalidDataException("Unexpected archive entry.");
                     if (!seen.Add(name) || name.Contains('\\')) throw new InvalidDataException("Duplicate or ambiguous archive entry.");
                     total = checked(total + entry.Length); if (total > MaximumBytes) throw new InvalidDataException("Expanded backup exceeds budget.");

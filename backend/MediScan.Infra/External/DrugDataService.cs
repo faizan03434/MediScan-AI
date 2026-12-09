@@ -1,9 +1,10 @@
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using MediScan.Core.DTOs.Medication;
-using MediScan.Core.Entities;
 using MediScan.Core.Interfaces;
+using MediScan.Core.Entities;
 using MediScan.Infra.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -48,7 +49,7 @@ public class DrugDataService : IDrugDataService
 
         if (cached != null)
         {
-            _logger.LogInformation("Drug cache hit for: {Name}", drugName);
+            _logger.LogInformation("Drug cache hit for: {Name}", SanitizeForLog(drugName));
             return MapCacheToDto(cached, cached.Source + " (cached)");
         }
 
@@ -104,7 +105,7 @@ public class DrugDataService : IDrugDataService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "OpenFDA name search failed for: {Name}", drugName);
+            _logger.LogWarning(ex, "OpenFDA name search failed for: {Name}", SanitizeForLog(drugName));
             return null;
         }
     }
@@ -127,7 +128,7 @@ public class DrugDataService : IDrugDataService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "OpenFDA barcode search failed for: {Barcode}", barcode);
+            _logger.LogWarning(ex, "OpenFDA barcode search failed for: {Barcode}", SanitizeForLog(barcode));
             return null;
         }
     }
@@ -258,6 +259,15 @@ public class DrugDataService : IDrugDataService
     private static string NormalizeName(string name) =>
         name.Trim().ToLowerInvariant().Replace("  ", " ");
 
+    private static string SanitizeForLog(string input)
+    {
+        if (string.IsNullOrEmpty(input)) return input;
+        var sb = new StringBuilder(input.Length);
+        foreach (char c in input)
+            if (c >= 0x20 && c != 0x7F) sb.Append(c);
+        return sb.ToString();
+    }
+
     private DrugInfoDto MapCacheToDto(DrugCache cache, string source)
     {
         var dto = new DrugInfoDto
@@ -327,7 +337,7 @@ public class DrugDataService : IDrugDataService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to cache drug result for: {Name}", brandName);
+            _logger.LogWarning(ex, "Failed to cache drug result for: {Name}", SanitizeForLog(brandName));
         }
     }
 }
