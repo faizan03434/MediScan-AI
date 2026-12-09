@@ -80,7 +80,7 @@ public static class DatabaseSeeder
             if (result.Succeeded)
             {
                 await userManager.AddToRoleAsync(doctor, "Doctor");
-                logger.LogInformation("Doctor user created: {Email}", doctorEmail);
+                logger.LogInformation("Doctor user created.");
             }
         }
 
@@ -108,15 +108,10 @@ public static class DatabaseSeeder
             if (result.Succeeded)
             {
                 await userManager.AddToRoleAsync(patient, "User");
-                logger.LogInformation("Patient user created: {Email}", patientEmail);
+                logger.LogInformation("Patient user created.");
             }
         }
 
         logger.LogInformation("Database seeding complete.");
-        logger.LogInformation("=== TEST CREDENTIALS ===");
-        logger.LogInformation("Admin:   admin@mediscan.ai  / Admin@1234");
-        logger.LogInformation("Doctor:  doctor@mediscan.ai / Doctor@1234");
-        logger.LogInformation("Patient: patient@mediscan.ai / Patient@1234");
-        logger.LogInformation("========================");
     }
 }

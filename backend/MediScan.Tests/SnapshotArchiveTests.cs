@@ -117,4 +117,113 @@ public sealed class SnapshotArchiveTests : IDisposable
         using var command = connection.CreateCommand(); command.CommandText = "SELECT sqlite_version()";
         Assert.True(Version.Parse((string)command.ExecuteScalar()!) >= new Version(3, 50, 2));
     }
+
+    [Fact]
+    public async Task RestoreRejectsZipSlipTraversalWithDotDot()
+    {
+        await Initialize();
+        BackupCrypto.Encrypt(Archive, key, stream => {
+            using var zip = new ZipArchive(stream, ZipArchiveMode.Create, true);
+            using (var metadata = zip.CreateEntry(".mediscan-backup.json").Open())
+                JsonSerializer.Serialize(metadata, new BackupManifest(1, DateTime.UtcNow, "main.db", Ledger().Snapshot()));
+            using var slip = zip.CreateEntry("../../etc/passwd").Open(); slip.Write("malicious"u8);
+        });
+        Assert.Throws<InvalidDataException>(() => Service().Restore(Archive, Root, Restored, key));
+    }
+
+    [Fact]
+    public async Task RestoreRejectsZipSlipTraversalWithBackslash()
+    {
+        await Initialize();
+        BackupCrypto.Encrypt(Archive, key, stream => {
+            using var zip = new ZipArchive(stream, ZipArchiveMode.Create, true);
+            using (var metadata = zip.CreateEntry(".mediscan-backup.json").Open())
+                JsonSerializer.Serialize(metadata, new BackupManifest(1, DateTime.UtcNow, "main.db", Ledger().Snapshot()));
+            using var slip = zip.CreateEntry("..\\..\\..\\windows\\system32\\config").Open(); slip.Write("malicious"u8);
+        });
+        Assert.Throws<InvalidDataException>(() => Service().Restore(Archive, Root, Restored, key));
+    }
+
+    [Fact]
+    public async Task RestoreRejectsZipSlipViaManifestDatabasePath()
+    {
+        await Initialize();
+        var maliciousDbPath = "../../escape.txt";
+        BackupCrypto.Encrypt(Archive, key, stream => {
+            using var zip = new ZipArchive(stream, ZipArchiveMode.Create, true);
+            using (var metadata = zip.CreateEntry(".mediscan-backup.json").Open())
+                JsonSerializer.Serialize(metadata, new BackupManifest(1, DateTime.UtcNow, maliciousDbPath, Ledger().Snapshot()));
+            using var okEntry = zip.CreateEntry("main.db").Open(); okEntry.Write("simulated-db-content"u8);
+        });
+        // manifest.DatabasePath contains "..", SafePath on line 84 will reject it
+        // (rejection happens before entry processing, so entry content doesn't need to be a real SQLite db)
+        Assert.Throws<InvalidDataException>(() => Service().Restore(Archive, Root, Restored, key));
+    }
+
+    [Fact]
+    public async Task RestoreRejectsZipSlipInAllowedPrefixWithDotDot()
+    {
+        await Initialize();
+        BackupCrypto.Encrypt(Archive, key, stream => {
+            using var zip = new ZipArchive(stream, ZipArchiveMode.Create, true);
+            using (var metadata = zip.CreateEntry(".mediscan-backup.json").Open())
+                JsonSerializer.Serialize(metadata, new BackupManifest(1, DateTime.UtcNow, "main.db", Ledger().Snapshot()));
+            using var slip = zip.CreateEntry(".auth/keys/../../keyfile").Open(); slip.Write("malicious"u8);
+        });
+        Assert.Throws<InvalidDataException>(() => Service().Restore(Archive, Root, Restored, key));
+    }
+
+    [Fact]
+    public async Task RestoreRejectsZipSlipInwwwrootPrefixWithDotDot()
+    {
+        await Initialize();
+        BackupCrypto.Encrypt(Archive, key, stream => {
+            using var zip = new ZipArchive(stream, ZipArchiveMode.Create, true);
+            using (var metadata = zip.CreateEntry(".mediscan-backup.json").Open())
+                JsonSerializer.Serialize(metadata, new BackupManifest(1, DateTime.UtcNow, "main.db", Ledger().Snapshot()));
+            using var slip = zip.CreateEntry("wwwroot/uploads/../../escape.txt").Open(); slip.Write("malicious"u8);
+        });
+        Assert.Throws<InvalidDataException>(() => Service().Restore(Archive, Root, Restored, key));
+    }
+
+    [Fact]
+    public async Task RestoreRejectsZipSlipInRestoreConfigPrefixWithDotDot()
+    {
+        await Initialize();
+        BackupCrypto.Encrypt(Archive, key, stream => {
+            using var zip = new ZipArchive(stream, ZipArchiveMode.Create, true);
+            using (var metadata = zip.CreateEntry(".mediscan-backup.json").Open())
+                JsonSerializer.Serialize(metadata, new BackupManifest(1, DateTime.UtcNow, "main.db", Ledger().Snapshot()));
+            using var slip = zip.CreateEntry("restore-configuration/../../config").Open(); slip.Write("malicious"u8);
+        });
+        Assert.Throws<InvalidDataException>(() => Service().Restore(Archive, Root, Restored, key));
+    }
+
+    [Fact]
+    public async Task RestoreRejectsDuplicateEntryNames()
+    {
+        await Initialize();
+        BackupCrypto.Encrypt(Archive, key, stream => {
+            using var zip = new ZipArchive(stream, ZipArchiveMode.Create, true);
+            using (var metadata = zip.CreateEntry(".mediscan-backup.json").Open())
+                JsonSerializer.Serialize(metadata, new BackupManifest(1, DateTime.UtcNow, "main.db", Ledger().Snapshot()));
+            using var entry1 = zip.CreateEntry("duplicate.txt").Open(); entry1.Write("first"u8);
+            entry1.Dispose();
+            using var entry2 = zip.CreateEntry("duplicate.txt").Open(); entry2.Write("second"u8);
+        });
+        Assert.Throws<InvalidDataException>(() => Service().Restore(Archive, Root, Restored, key));
+    }
+
+    [Fact]
+    public async Task RestoreRejectsEntryWithBackslash()
+    {
+        await Initialize();
+        BackupCrypto.Encrypt(Archive, key, stream => {
+            using var zip = new ZipArchive(stream, ZipArchiveMode.Create, true);
+            using (var metadata = zip.CreateEntry(".mediscan-backup.json").Open())
+                JsonSerializer.Serialize(metadata, new BackupManifest(1, DateTime.UtcNow, "main.db", Ledger().Snapshot()));
+            using var slip = zip.CreateEntry("main.db\\extra").Open(); slip.Write("malicious"u8);
+        });
+        Assert.Throws<InvalidDataException>(() => Service().Restore(Archive, Root, Restored, key));
+    }
 }
