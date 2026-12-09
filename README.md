@@ -28,7 +28,7 @@ A HIPAA-aware, AI-powered mobile health assistant that uses live camera for real
 ```
 React Native (Expo) App
         │
-  .NET 8 Web API (Gateway + Auth)
+  .NET 9 Web API (Gateway + Auth)
         │
    ┌────┴────┐
 FastAPI    Azure OpenAI
@@ -47,7 +47,7 @@ mediscan-ai/
 │   ├── mobile/          # React Native (Expo) — iOS & Android
 │   └── web-admin/       # React Web Admin Dashboard
 ├── backend/
-│   ├── MediScan.API/    # .NET 8 Web API
+│   ├── MediScan.API/    # .NET 9 Web API
 │   ├── MediScan.Core/   # Business Logic, Entities, DTOs
 │   ├── MediScan.Infra/  # DB, Storage, External APIs
 │   └── MediScan.Tests/  # Unit + Integration Tests
@@ -66,11 +66,10 @@ mediscan-ai/
 ## 🚀 Quick Start (Local Dev)
 
 ### Prerequisites
-- Docker Desktop
-- .NET 8 SDK
-- Node.js 20+
+- .NET 9 SDK
+- Node.js 20+ (compatible with Expo 54)
 - Python 3.11+
-- Expo CLI (`npm install -g expo-cli`)
+- Node.js dependencies installed via `npm ci --legacy-peer-deps` (Expo CLI uses `npx`; global install not required)
 
 ### 1. Clone the repo
 ```bash
@@ -79,6 +78,13 @@ cd MediScan-AI
 ```
 
 ### 2. Start infrastructure (DB + Redis)
+
+**Docker compose is optional.** The project auto-detects the database provider:
+
+- **SQLite (default, local development):** No Docker required. Uses `backend/MediScan.API/mediscan_dev.db`. Set `Database__Provider=sqlite` (default from `appsettings.json`).
+- **PostgreSQL (Docker compose or production):** Set `Database__Provider=postgres` and run `docker-compose up -d postgres redis` (or use `Start-Preview.ps1`).
+
+If using Docker compose:
 ```bash
 docker-compose up -d postgres redis
 ```
@@ -91,12 +97,27 @@ dotnet run
 ```
 
 ### 4. Start AI Server
+
+**Two methods:**
+
+**Method A — Direct startup (port 8000):**
 ```bash
 cd ai-server
-pip install -r requirements.txt
+# Activate virtual environment (optional; uses python directly)
+python -m pip install -r requirements.txt
 uvicorn main:app --reload --port 8000
 # Runs on http://localhost:8000
 ```
+
+**Method B — Via Start-Preview.ps1 (port 8001):**
+```bash
+cd infrastructure
+.\Start-Preview.ps1 -LanAddress <your-lan-ip>
+# The script auto-detects LAN address and starts AI on http://127.0.0.1:8001
+# It also starts the backend (port 5000) and Expo (port 8081), then generates a QR code
+```
+
+**Note:** `Start-Preview.ps1` checks if port 8001 is already in use before starting AI. If you invoke `uvicorn main:app --port 8000` manually first, `Start-Preview.ps1` will skip AI startup (port conflict).
 
 ### 5. Start Mobile App
 ```bash
