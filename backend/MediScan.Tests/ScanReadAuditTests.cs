@@ -18,8 +18,8 @@ public class ScanReadAuditTests
         await db.Database.EnsureCreatedAsync();
         db.Users.AddRange(new ApplicationUser { Id = "owner", FullName = "Owner" },
             new ApplicationUser { Id = "other", FullName = "Other" });
-        var own = new ScanRecord { UserId = "owner", ScanType = ScanType.SkinDisease, DetectionResult = "private symptom" };
-        var other = new ScanRecord { UserId = "other", ScanType = ScanType.SkinDisease };
+        var own = new ScanRecord { UserId = "owner", ScanType = ScanType.SkinDisease, Status = ScanStatus.Completed, DetectionResult = "private symptom" };
+        var other = new ScanRecord { UserId = "other", ScanType = ScanType.SkinDisease, Status = ScanStatus.Completed };
         db.ScanRecords.AddRange(own, other); await db.SaveChangesAsync();
         var service = new ScanService(db, null!, null!, new AuditService(db));
         Assert.NotNull(await service.GetScanByIdAsync(own.Id, "owner"));

@@ -1,4 +1,5 @@
 import api from './api';
+import axios from 'axios';
 import { appendImage } from '../utils/upload';
 import type { ApiResponse, ScanResult, ScanHistory, ScanType } from '../types';
 
@@ -13,10 +14,22 @@ const scanService = {
 
     await appendImage(formData, imageUri);
 
-    const { data } = await api.post<ApiResponse<ScanResult>>('/scan', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-      timeout: 60_000, // AI inference can take longer
-    });
+    let data: ApiResponse<ScanResult>;
+    try {
+      ({ data } = await api.post<ApiResponse<ScanResult>>('/scan', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: 60_000,
+      }));
+    } catch (error: unknown) {
+      const responseData = axios.isAxiosError(error) ? error.response?.data : undefined;
+      const serverMessage = responseData && typeof responseData === 'object'
+        && 'message' in responseData && typeof responseData.message === 'string'
+        ? responseData.message : undefined;
+      if (serverMessage) throw new Error(serverMessage);
+      if (axios.isAxiosError(error) && !error.response)
+        throw new Error('Could not reach MediScan. Check that the API is running and your phone is on the same network.');
+      throw new Error('Photo upload failed. Your photo was not added to history. Please try again.');
+    }
 
     if (!data.success || !data.data) throw new Error(data.message);
     return data.data;

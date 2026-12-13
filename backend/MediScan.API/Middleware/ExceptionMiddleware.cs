@@ -1,4 +1,5 @@
 using MediScan.Core.DTOs.Common;
+using MediScan.Core.Interfaces;
 using System.Net;
 using System.Text.Json;
 
@@ -37,8 +38,25 @@ public class ExceptionMiddleware
         {
             await WriteError(context, HttpStatusCode.ServiceUnavailable, ex.Message);
         }
-        catch (HttpRequestException)
+        catch (PhotoUploadUnavailableException ex)
         {
+            var dependency = ex.Stage == PhotoUploadStage.Normalization ? "photo normalization service" : "configured photo storage";
+            _logger.LogWarning("Photo upload dependency {Dependency} failed; trace {TraceId}", dependency, context.TraceIdentifier);
+            var message = ex.Stage == PhotoUploadStage.Normalization
+                ? $"Photo processing is temporarily unavailable, so your photo was not saved. Please retry later. Reference: {context.TraceIdentifier}"
+                : $"Private photo storage is temporarily unavailable, so your photo was not saved. Please retry later. Reference: {context.TraceIdentifier}";
+            await WriteError(context, HttpStatusCode.ServiceUnavailable, message);
+        }
+        catch (HttpRequestException ex)
+        {
+            if (context.Request.Path.StartsWithSegments("/api/v1/scan"))
+            {
+                _logger.LogWarning("Scan photo storage failed ({FailureType}); trace {TraceId}",
+                    ex.GetType().Name, context.TraceIdentifier);
+                await WriteError(context, HttpStatusCode.ServiceUnavailable,
+                    $"Photo could not be saved because private photo storage is temporarily unavailable. Your photo was not added to history. Please retry later. Reference: {context.TraceIdentifier}");
+                return;
+            }
             await WriteError(context, HttpStatusCode.ServiceUnavailable,
                 "A connected service is temporarily unavailable. Please try again later.");
         }

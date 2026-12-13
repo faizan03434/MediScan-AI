@@ -22,7 +22,6 @@ public class ScanService : IScanService
 {
     private readonly IAppDbContext _db;
     private readonly IStorageService _storage;
-    private readonly IAiInferenceService _aiService;
     private readonly IAuditService _audit;
 
     public ScanService(
@@ -33,7 +32,6 @@ public class ScanService : IScanService
     {
         _db = db;
         _storage = storage;
-        _aiService = aiService;
         _audit = audit;
     }
 
@@ -52,6 +50,7 @@ public class ScanService : IScanService
         _db.ScanRecords.Add(scan);
         await _db.SaveChangesAsync();
 
+        string? uploadedBlobName = null;
         try
         {
             // Upload image if provided
@@ -65,13 +64,11 @@ public class ScanService : IScanService
 
                 scan.ImageUrl = url;
                 scan.ImageBlobName = blobName;
+                uploadedBlobName = blobName;
 
-                // Reset stream for AI inference
-                imageStream.Position = 0;
-
-                // Run AI inference
-                await _aiService.RunInferenceAsync(dto.ScanType, imageStream, contentType);
-                // Enforce the release policy even if an injected/upstream service returns a diagnosis.
+                // Patient photo workflows are storage only in this research preview. Do not call
+                // the inference service: unavailable AI must not turn a successfully saved photo
+                // into a failed scan attempt.
                 var aiResult = ClinicalScanPolicy.ForCurrentRelease(dto.ScanType);
 
                 scan.DetectionResult = aiResult.DetectionResult;
@@ -88,6 +85,19 @@ public class ScanService : IScanService
         }
         catch (Exception ex)
         {
+            if (uploadedBlobName != null)
+            {
+                try
+                {
+                    await _storage.DeleteAsync(uploadedBlobName);
+                    scan.ImageUrl = null;
+                    scan.ImageBlobName = null;
+                }
+                catch
+                {
+                    // Keep the original upload error; reconciliation can find inventory-only media.
+                }
+            }
             scan.Status = ScanStatus.Failed;
             try
             {
@@ -108,7 +118,7 @@ public class ScanService : IScanService
     public async Task<ScanResultDto?> GetScanByIdAsync(Guid scanId, string userId)
     {
         var scan = await _db.ScanRecords
-            .FirstOrDefaultAsync(s => s.Id == scanId && s.UserId == userId);
+            .FirstOrDefaultAsync(s => s.Id == scanId && s.UserId == userId && s.Status == ScanStatus.Completed);
 
         await _audit.LogAsync("Scan.Read", "ScanRecord", scan?.Id.ToString(), userId, success: scan != null);
         return scan == null ? null : MapToDto(scan);
@@ -118,7 +128,7 @@ public class ScanService : IScanService
         string userId, ScanType? type, int page, int pageSize)
     {
         var query = _db.ScanRecords
-            .Where(s => s.UserId == userId)
+            .Where(s => s.UserId == userId && s.Status == ScanStatus.Completed)
             .AsQueryable();
 
         if (type.HasValue)
@@ -144,7 +154,7 @@ public class ScanService : IScanService
     public async Task<List<ScanResultDto>> GetRecentScansAsync(string userId, int count = 5)
     {
         var scans = await _db.ScanRecords
-            .Where(s => s.UserId == userId)
+            .Where(s => s.UserId == userId && s.Status == ScanStatus.Completed)
             .OrderByDescending(s => s.CreatedAt)
             .Take(count)
             .ToListAsync();

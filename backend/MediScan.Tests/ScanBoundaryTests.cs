@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using MediScan.Core.DTOs.Scan;
 using MediScan.Core.Entities;
 using MediScan.Core.Interfaces;
 using MediScan.Core.Services;
@@ -61,9 +62,11 @@ public class ScanBoundaryTests
         await Assert.ThrowsAsync<HttpRequestException>(() => Service(client).RunInferenceAsync(ScanType.Anemia, new MemoryStream([1]), "image/png"));
     }
 
-    private sealed class Storage : IStorageService
+    private sealed class Storage(bool fail = false) : IStorageService
     {
-        public Task<(string Url, string BlobName)> UploadAsync(Stream stream, string file, string contentType, string folder = "scans") => Task.FromResult(("/api/v1/media/fixture.png", "scans/owner/fixture.png"));
+        public Task<(string Url, string BlobName)> UploadAsync(Stream stream, string file, string contentType, string folder = "scans") => fail
+            ? throw new HttpRequestException("synthetic storage unavailable")
+            : Task.FromResult(("/api/v1/media/fixture.png", "scans/owner/fixture.png"));
         public Task DeleteAsync(string blobName) => Task.CompletedTask;
         public Task<Stream> DownloadAsync(string blobName) => Task.FromResult<Stream>(new MemoryStream([1]));
     }
@@ -81,15 +84,19 @@ public class ScanBoundaryTests
         await using var connection = new SqliteConnection("Data Source=:memory:"); await connection.OpenAsync();
         await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options);
         await db.Database.EnsureCreatedAsync(); db.Users.Add(new() { Id = "owner", FullName = "Synthetic" }); await db.SaveChangesAsync();
-        var service = new ScanService(db, new Storage(), new Ai(fail), new AuditService(db));
+        var service = new ScanService(db, new Storage(fail), new Ai(false), new AuditService(db));
+        ScanResultDto? response = null;
         if (fail) await Assert.ThrowsAsync<HttpRequestException>(() => service.CreateScanAsync("owner", new() { ScanType = ScanType.Anemia }, new MemoryStream([1]), "image/png"));
-        else await service.CreateScanAsync("owner", new() { ScanType = ScanType.Anemia }, new MemoryStream([1]), "image/png");
+        else response = await service.CreateScanAsync("owner", new() { ScanType = ScanType.Anemia }, new MemoryStream([1]), "image/png");
         var scan = await db.ScanRecords.SingleAsync(); var log = await db.AuditLogs.SingleAsync();
         Assert.Equal(fail ? ScanStatus.Failed : ScanStatus.Completed, scan.Status);
         Assert.Null(scan.ConfidenceScore); Assert.Null(scan.NextScanDate);
         Assert.DoesNotContain("private", scan.DetectionResult ?? ""); Assert.DoesNotContain("private", scan.AiRecommendation ?? "");
         Assert.DoesNotContain("private", log.ErrorMessage ?? "");
         if (fail) Assert.Equal("scan_processing_failed", log.ErrorMessage);
+        Assert.Equal(fail, response is null);
+        Assert.Equal(fail, await service.GetScanByIdAsync(scan.Id, "owner") is null);
+        Assert.Equal(fail ? 0 : 1, (await service.GetScanHistoryAsync("owner", null, 1, 10)).TotalCount);
     }
 
     [Fact]

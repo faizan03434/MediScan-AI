@@ -50,11 +50,22 @@ public class SanitizedStorageTests
         Assert.True(original.CanRead); Assert.Equal(0, original.Position);
     }
     [Theory]
-    [InlineData(400)] [InlineData(413)] [InlineData(415)] [InlineData(422)] [InlineData(503)]
+    [InlineData(400)] [InlineData(413)] [InlineData(415)] [InlineData(422)]
     public async Task FailedProcessorNeverFallsBackToRawStorage(int status)
     {
         var storage = new Storage(); var service = Create(storage, new HttpResponseMessage((HttpStatusCode)status));
         await Assert.ThrowsAnyAsync<Exception>(() => service.UploadAsync(new MemoryStream([1,2,3]), "x.jpg", "image/jpeg"));
+        Assert.Null(storage.Saved);
+    }
+
+    [Fact]
+    public async Task Processor503IsIdentifiedAsNormalizationAndNeverSavesOriginalPhoto()
+    {
+        var storage = new Storage();
+        var service = Create(storage, new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        var error = await Assert.ThrowsAsync<PhotoUploadUnavailableException>(() =>
+            service.UploadAsync(new MemoryStream([1, 2, 3]), "x.jpg", "image/jpeg"));
+        Assert.Equal(PhotoUploadStage.Normalization, error.Stage);
         Assert.Null(storage.Saved);
     }
     [Theory]

@@ -145,8 +145,8 @@ try
     if (builder.Configuration.GetValue<bool>("DataRetention:DeletedRecordPurgeEnabled"))
         builder.Services.AddHostedService<DeletedRecordPurgeWorker>();
     builder.Services.AddHttpClient("capture-guide", client => client.Timeout = TimeSpan.FromSeconds(10));
-    builder.Services.AddHttpClient("image-storage", client => client.Timeout = TimeSpan.FromSeconds(30));
     builder.Services.AddHttpClient("readiness", client => client.Timeout = TimeSpan.FromSeconds(3));
+    builder.Services.AddHttpClient("image-storage", client => client.Timeout = TimeSpan.FromSeconds(30));
 
     // ─── CORS ──────────────────────────────────
     builder.Services.AddCors(options =>
@@ -203,7 +203,8 @@ try
                 sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<LocalStorageService>>()
             );
         return new AccountStorageService(new SanitizedImageStorageService(rawStorage,
-            sp.GetRequiredService<IHttpClientFactory>().CreateClient("image-storage"), config), sp.GetRequiredService<AppDbContext>());
+            sp.GetRequiredService<IHttpClientFactory>().CreateClient("image-storage"), config,
+            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<SanitizedImageStorageService>>()), sp.GetRequiredService<AppDbContext>());
     });
     builder.Services.AddScoped<IScanService, ScanService>();
     builder.Services.AddScoped<IMedicationService, MedicationService>();

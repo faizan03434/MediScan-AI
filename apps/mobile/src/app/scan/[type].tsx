@@ -195,6 +195,14 @@ export default function ScanScreen() {
             />
           )}
 
+          <Card style={{ marginBottom: 12, borderColor: `${Colors.success}55` }}>
+            <Text style={{ color: Colors.success, fontWeight: '800', fontSize: 15 }}>Photo saved to your private history</Text>
+            <Text style={{ color: Colors.textPrimary, fontWeight: '700', marginTop: 8 }}>No disease assessment was made</Text>
+            <Text style={{ color: Colors.textSecondary, lineHeight: 21, marginTop: 4 }}>
+              The {module.title.toLowerCase()} model has not passed the checks needed for a reliable patient result. This saved photo cannot confirm or rule out a condition.
+            </Text>
+          </Card>
+
           {/* Result header card */}
           <Card style={{ marginBottom: 12 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 10 }}>
