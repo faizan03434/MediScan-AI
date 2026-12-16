@@ -1,5 +1,3 @@
-version: "3.9"
-
 # ============================================================
 # MediScan AI — Local Development Stack
 # ============================================================
@@ -106,6 +104,7 @@ services:
     ports:
       - "8000:8000"
     environment:
+      AI_ENVIRONMENT: development   # image default is production (rejects dev keys)
       AI_API_KEY:     ${AI_SERVER_API_KEY:-internal-dev-key}   # must match AiServer__ApiKey
       AI_DEBUG:       "true"
       AI_MODELS_DIR:  /app/models

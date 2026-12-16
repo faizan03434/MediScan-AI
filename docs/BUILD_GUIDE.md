@@ -67,8 +67,9 @@ az webapp up --name mediscan-api --resource-group mediscan-rg --runtime "DOTNETC
 ```
 cd ai-server
 docker build -t mediscan-ai:latest .
-docker run -p 8000:8000 -v ./models:/app/models mediscan-ai:latest
+docker run -p 8000:8000 -v ./models:/app/models -e AI_API_KEY=<generated-32+-char-key> mediscan-ai:latest
 ```
+The image sets `AI_ENVIRONMENT=production` and refuses to start with a key shorter than 32 characters or one containing `internal-dev`. Use the same key for the .NET API's `AiServer__ApiKey`. For a throwaway local container, add `-e AI_ENVIRONMENT=development` to allow the dev key.
 
 ---
 

@@ -12,7 +12,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from config import get_settings
+from config import get_settings, is_development, validate_runtime_settings
 from routers import screening_preview, document_ocr, model_status, capture_guidance, image_storage
 
 logger = structlog.get_logger()
@@ -22,7 +22,12 @@ logger = structlog.get_logger()
 async def lifespan(app: FastAPI):
     """Startup and shutdown events."""
     settings = get_settings()
-    logger.info("MediScan AI Server starting", version=settings.app_version)
+    # Fails startup outside development when AI_API_KEY is weak or the dev default.
+    validate_runtime_settings(settings)
+    if is_development(settings) and "internal-dev" in settings.api_key:
+        logger.warning("Using the DEV-ONLY internal-dev AI key; do not expose this server")
+    logger.info("MediScan AI Server starting", version=settings.app_version,
+                environment=settings.environment)
 
     # Pre-warm models directory check
     import os

@@ -1,5 +1,3 @@
-version: "3.9"
-
 # ============================================================
 # MediScan AI — Minimal Dev Stack (Postgres + Redis only)
 # Use this when running .NET API and FastAPI locally (not Docker)
