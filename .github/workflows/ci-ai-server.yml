@@ -110,8 +110,9 @@ jobs:
 
       - name: Verify image starts
         run: |
+          # Image defaults to AI_ENVIRONMENT=production, so start it with a generated key.
           docker run -d --name test-ai \
-            -e AI_API_KEY=test-key \
+            -e AI_API_KEY="$(openssl rand -hex 24)" \
             mediscan-ai:${{ github.sha }}
           for attempt in $(seq 1 15); do
             if docker exec test-ai curl --fail --silent http://localhost:8000/health/live; then

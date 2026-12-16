@@ -37,6 +37,10 @@ USER aiuser
 
 EXPOSE 8000
 
+# Fail closed: the image refuses to start unless AI_API_KEY is a generated
+# secret of 32+ characters. Local compose sets AI_ENVIRONMENT=development.
+ENV AI_ENVIRONMENT=production
+
 HEALTHCHECK --interval=30s --timeout=15s --start-period=60s --retries=3 \
     CMD curl -f http://localhost:8000/health/live || exit 1
 

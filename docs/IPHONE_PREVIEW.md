@@ -23,7 +23,7 @@ dotnet build backend/MediScan.sln
 ./infrastructure/Start-Preview.ps1
 ```
 
-The launcher uses API port 5000, internal AI port 8001 and Expo port 8081. It runs background processes with logs under `.preview/`. It reuses existing listeners; after source edits stop the relevant project processes and rebuild/restart so old code is not reused.
+The launcher uses API port 5000, internal AI port 8000 (override with `-AiPort`) and Expo port 8081. It runs background processes with logs under `.preview/`. It reuses existing listeners; after source edits stop the relevant project processes and rebuild/restart so old code is not reused.
 
 For an interactive terminal showing Expo's QR:
 
