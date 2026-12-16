@@ -6,6 +6,9 @@ version: "3.9"
 #
 # Start:  docker-compose -f docker-compose.dev.yml up -d
 # Stop:   docker-compose -f docker-compose.dev.yml down
+#
+# DEV-ONLY CREDENTIALS: passwords come from the environment or a root .env
+# (see .env.example) and fall back to well-known local values. Never deploy them.
 # ============================================================
 
 services:
@@ -16,7 +19,7 @@ services:
     environment:
       POSTGRES_DB:       mediscan_db
       POSTGRES_USER:     mediscan_user
-      POSTGRES_PASSWORD: mediscan_pass
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mediscan_pass}
     ports:
       - "5432:5432"
     volumes:
@@ -32,13 +35,13 @@ services:
     image: redis:7-alpine
     container_name: mediscan_redis
     restart: unless-stopped
-    command: redis-server --requirepass mediscan_redis_pass --appendonly yes
+    command: redis-server --requirepass ${REDIS_PASSWORD:-mediscan_redis_pass} --appendonly yes
     ports:
       - "6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "mediscan_redis_pass", "ping"]
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-mediscan_redis_pass}", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5

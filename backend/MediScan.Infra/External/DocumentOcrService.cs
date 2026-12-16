@@ -11,7 +11,7 @@ public sealed class DocumentOcrService(HttpClient http, IConfiguration config) :
     public async Task<DocumentOcrResult> ExtractAsync(Stream image, string contentType, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post,
-            $"{(config["AiServer:Url"] ?? "http://127.0.0.1:8001").TrimEnd('/')}/api/v1/documents/ocr");
+            $"{(config["AiServer:Url"] ?? "http://localhost:8000").TrimEnd('/')}/api/v1/documents/ocr");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", config["AiServer:ApiKey"]);
         using var multipart = new MultipartFormDataContent();
         var file = new StreamContent(image); file.Headers.ContentType = new MediaTypeHeaderValue(contentType);

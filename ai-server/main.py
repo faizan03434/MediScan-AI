@@ -37,9 +37,10 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="MediScan AI Inference Server",
     description=(
-        "Internal AI inference server for MediScan AI medical detection system. "
-        "Provides 6 detection endpoints: Anemia, Skin Disease, Posture, Eye Disease, "
-        "Wound Measurement, and Tongue Diagnosis."
+        "Internal image service for the MediScan AI research preview. "
+        "Clinical inference is disabled: every scan module returns "
+        "'Inconclusive — clinical model not validated'. Printed-English document OCR, "
+        "capture guidance, image normalisation and model-readiness reporting are available."
     ),
     version="1.0.0",
     docs_url="/docs",
@@ -102,13 +103,18 @@ async def root():
         "name": "MediScan AI Inference Server",
         "version": "1.0.0",
         "status": "running",
+        "mode": "research_preview",
+        "clinical_inference_enabled": False,
+        # Only routes actually mounted above; legacy per-disease routers are not served.
         "endpoints": {
-            "anemia":   "/api/v1/detect/anemia",
-            "skin":     "/api/v1/detect/skin",
-            "posture":  "/api/v1/detect/posture",
-            "eye":      "/api/v1/detect/eye",
-            "wound":    "/api/v1/detect/wound",
-            "tongue":   "/api/v1/detect/tongue",
+            "scan_preview":       "/api/v1/detect/{module}",
+            "scan_modules":       sorted(screening_preview.MODULES),
+            "scan_result":        "Inconclusive — clinical model not validated",
+            "capture_guidance":   "/api/v1/capture/{module}",
+            "image_normalize":    "/api/v1/images/normalize",
+            "document_ocr":       "/api/v1/documents/ocr",
+            "model_status":       "/api/v1/models/status",
+            "liveness":           "/health/live",
         }
     }
 

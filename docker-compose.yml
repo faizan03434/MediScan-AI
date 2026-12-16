@@ -7,6 +7,13 @@ version: "3.9"
 # Stop everything:    docker-compose down
 # View logs:          docker-compose logs -f
 # Reset DB:           docker-compose down -v && docker-compose up -d
+#
+# DEV-ONLY CREDENTIALS: every password/secret below is read from the
+# environment (or a root .env file, see .env.example) and falls back to a
+# well-known local development value. Never deploy these fallbacks.
+# The API runs as Development here; outside Development the API refuses
+# to start with a JWT secret under 64 chars or an "internal-dev" AI key.
+# Changing POSTGRES_PASSWORD only applies to a fresh postgres_data volume.
 # ============================================================
 
 services:
@@ -19,7 +26,7 @@ services:
     environment:
       POSTGRES_DB:       mediscan_db
       POSTGRES_USER:     mediscan_user
-      POSTGRES_PASSWORD: mediscan_pass
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mediscan_pass}
     ports:
       - "5432:5432"
     volumes:
@@ -36,13 +43,13 @@ services:
     image: redis:7-alpine
     container_name: mediscan_redis
     restart: unless-stopped
-    command: redis-server --requirepass mediscan_redis_pass --appendonly yes
+    command: redis-server --requirepass ${REDIS_PASSWORD:-mediscan_redis_pass} --appendonly yes
     ports:
       - "6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "mediscan_redis_pass", "ping"]
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-mediscan_redis_pass}", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -62,13 +69,13 @@ services:
       Database__Provider:        postgresql
       ConnectionStrings__DefaultConnection: >
         Host=postgres;Port=5432;Database=mediscan_db;
-        Username=mediscan_user;Password=mediscan_pass
-      Jwt__Secret:     dev-jwt-secret-change-in-production-min32chars
+        Username=mediscan_user;Password=${POSTGRES_PASSWORD:-mediscan_pass}
+      Jwt__Secret:     ${JWT_SECRET:-dev-jwt-secret-change-in-production-min32chars}
       Jwt__Issuer:     MediScanAI
       Jwt__Audience:   MediScanAIUsers
       Jwt__ExpiryMinutes: "60"
       AiServer__Url:   http://ai-server:8000
-      AiServer__ApiKey: internal-dev-key
+      AiServer__ApiKey: ${AI_SERVER_API_KEY:-internal-dev-key}
       Azure__StorageConnectionString: ""
       Azure__ContainerName: mediscan-scans
       Authentication__Otp__DatabasePath: /app/.auth/verification.db
@@ -99,7 +106,7 @@ services:
     ports:
       - "8000:8000"
     environment:
-      AI_API_KEY:     internal-dev-key
+      AI_API_KEY:     ${AI_SERVER_API_KEY:-internal-dev-key}   # must match AiServer__ApiKey
       AI_DEBUG:       "true"
       AI_MODELS_DIR:  /app/models
     volumes:
@@ -118,7 +125,7 @@ services:
     restart: unless-stopped
     environment:
       PGADMIN_DEFAULT_EMAIL:    admin@mediscan.local
-      PGADMIN_DEFAULT_PASSWORD: admin123
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-admin123}
       PGADMIN_CONFIG_SERVER_MODE: "False"
     ports:
       - "5050:80"

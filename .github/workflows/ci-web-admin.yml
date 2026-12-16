@@ -1,0 +1,44 @@
+name: 🟠 Admin Web CI — React + Vite
+
+on:
+  push:
+    branches: [main, develop, 'codex/**']
+    paths:
+      - "apps/web-admin/**"
+      - ".github/workflows/ci-web-admin.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "apps/web-admin/**"
+      - ".github/workflows/ci-web-admin.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  type-check-and-build:
+    name: TypeScript & Production Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: apps/web-admin/package-lock.json
+
+      - name: Install dependencies
+        working-directory: apps/web-admin
+        run: npm ci
+
+      - name: TypeScript type-check
+        working-directory: apps/web-admin
+        run: npx tsc --noEmit
+
+      - name: Production build
+        working-directory: apps/web-admin
+        run: npm run build
