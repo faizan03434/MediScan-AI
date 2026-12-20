@@ -102,7 +102,43 @@ Supported `--arch` options: `convnext_tiny` (default), `efficientnet_b2`, `tf_ef
 
 ---
 
-## Cell 5 — Inspect & Download JSON Model Cards
+## Cell 5 — Optional External Training Data + DINOv2 Upgrades (`v2` Anemia & `v3` Skin)
+
+External datasets are deduplicated by SHA-256 and decoded pixels against our internal cohorts and appended **strictly to training splits only** (keeping the original `52 val / 53 test` CP-AnemiC and `263 val / 227 test` SkinDisNet benchmarks untouched).
+
+### Download External Kaggle Datasets (requires `~/.kaggle/kaggle.json` or `KAGGLE_USERNAME` + `KAGGLE_KEY`)
+
+```bash
+!pip install -q kaggle
+!mkdir -p datasets/kaggle/eyes_defy_anemia/raw datasets/kaggle/dermnet/raw
+!kaggle datasets download -d harshwardhanfartale/eyes-defy-anemia -p datasets/kaggle/eyes_defy_anemia/raw --unzip
+!kaggle datasets download -d shubhamgoel27/dermnet -p datasets/kaggle/dermnet/raw --unzip
+```
+
+### Run Anemia v2 (`train_anemia_v2_colab.py` — DINOv2 + Shades-of-Gray Color Soft-Voting Ensemble)
+
+```bash
+!PYTHONPATH=.:training python training/train_anemia_v2_colab.py \
+  --extra-dataset-dir datasets/kaggle/eyes_defy_anemia/raw \
+  --img-size 280 \
+  --pca-components 48 \
+  --output models/research/anemia-v2-dinov2
+```
+
+### Run Skin v3 (`train_skin_v3_colab.py` — DINOv2 Last-4-Block Fine-Tuning + DermNet Rare-Class Boost + Metadata Fusion)
+
+```bash
+!PYTHONPATH=.:training python training/train_skin_v3_colab.py \
+  --dermnet-dir datasets/kaggle/dermnet/raw \
+  --max-external-per-class 250 \
+  --img-size 280 \
+  --batch-size 32 \
+  --output models/research/skindisnet-v3-dinov2
+```
+
+---
+
+## Cell 6 — Inspect & Download JSON Model Cards
 
 Each run writes `weights.pt`, `training_history.json`, and `model_card.json` (containing balanced accuracy, ordinary accuracy, per-class precision/recall/F1/support, sensitivity/specificity, and the full confusion matrix).
 
