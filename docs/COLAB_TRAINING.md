@@ -63,6 +63,16 @@ Optional comparison run with `tf_efficientnetv2_s`:
 
 ---
 
+## Cell 3B — Train Multimodal 6-Class Skin Model (`train_skin_multimodal_colab.py`)
+
+Fuses `convnext_tiny` (`drop_path_rate=0.2`) visual embeddings with train-fitted clinical metadata (`Age`, `Sex`, `Leision_location` from `SkinDisNet_Metadata.csv`), removes sampler double-weighting, adds 15% metadata modality dropout + `weight_decay=0.05`, and evaluates with 4-view Test-Time Augmentation (orig, H-flip, V-flip, HV-flip):
+
+```bash
+!PYTHONPATH=.:training python training/train_skin_multimodal_colab.py --arch convnext_tiny --img-size 288 --batch-size 32 --output models/research/skindisnet-multimodal-v1
+```
+
+---
+
 ## Cell 4 — Train Binary Conjunctival Anemia Model (`train_anemia_colab.py`)
 
 Uses **geometry-only** augmentations (`RandomResizedCrop(0.85, 1.0)`, horizontal flip, `15°` rotation — **zero** hue/saturation/color jitter so palpebral conjunctiva pallor cues are preserved).
