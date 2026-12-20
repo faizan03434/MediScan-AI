@@ -98,9 +98,9 @@ curl http://localhost:5000/api/v1/health
 # Should return: {"status":"Healthy"}
 ```
 
-**Admin Login (Default):**
-- Email: `admin@mediscan.local` (auto-created on first run)
-- Password: Check console output or `mediscan.db` Users table
+**Admin Login (Default Development Seed):**
+- Email: `admin@mediscan.ai` (seeded in `Development` only)
+- Password: See `LOGIN_GUIDE.md` or provision explicitly via `MEDISCAN_BOOTSTRAP_ADMIN_*`
 
 ---
 
@@ -125,10 +125,13 @@ INFO:     Uvicorn running on http://0.0.0.0:8000
 
 **Test AI Server:**
 ```bash
-# Health check
-curl http://localhost:8000/health
+# Liveness probe (unauthenticated)
+curl http://localhost:8000/health/live
 
-# API docs (Swagger)
+# Detailed GPU/health check (requires internal API key)
+curl -H "Authorization: Bearer internal-dev-key" http://localhost:8000/health
+
+# API docs (Swagger — only enabled when AI_ENVIRONMENT=development and AI_DEBUG=true)
 # Open in browser: http://localhost:8000/docs
 ```
 
@@ -227,7 +230,7 @@ Login → View users, scans, audit logs
 # 1. Login as admin
 curl -X POST http://localhost:5000/api/v1/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"email":"admin@mediscan.local","password":"your_password"}'
+  -d '{"email":"admin@mediscan.ai","password":"your_password"}'
 
 # 2. Get token from response
 # 3. Use token to access admin endpoints
@@ -369,17 +372,17 @@ CREATE TABLE AuditLogs (
 | Service | URL | Port |
 |---------|-----|------|
 | **Backend API** | http://localhost:5000 | 5000 |
-| **AI Server** | http://localhost:8000 | 8000 |
+| **AI Server** | http://127.0.0.1:8000 | 8000 |
 | **Admin Dashboard** | http://localhost:5173 | 5173 |
 | **Mobile App** | Expo Go app | 8081 |
-| **API Docs** | http://localhost:8000/docs | 8000 |
+| **AI Docs (dev+debug only)** | http://127.0.0.1:8000/docs | 8000 |
 
 ---
 
 ## 🎯 Quick Test Checklist
 
 - [ ] Backend API health check: `curl http://localhost:5000/api/v1/health`
-- [ ] AI Server health check: `curl http://localhost:8000/health`
+- [ ] AI Server liveness check: `curl http://127.0.0.1:8000/health/live`
 - [ ] Admin Dashboard loads: Open `http://localhost:5173`
 - [ ] Mobile app loads: Scan QR code with Expo Go
 - [ ] Database exists: Check `backend\MediScan.API\mediscan.db`

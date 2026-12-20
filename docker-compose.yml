@@ -101,12 +101,14 @@ services:
       dockerfile: Dockerfile
     container_name: mediscan_ai
     restart: unless-stopped
+    # Bind strictly to host loopback so the internal AI service is not exposed
+    # on 0.0.0.0:8000. The API container calls http://ai-server:8000 internally.
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
       AI_ENVIRONMENT: development   # image default is production (rejects dev keys)
       AI_API_KEY:     ${AI_SERVER_API_KEY:-internal-dev-key}   # must match AiServer__ApiKey
-      AI_DEBUG:       "true"
+      AI_DEBUG:       "${AI_DEBUG:-false}"
       AI_MODELS_DIR:  /app/models
     volumes:
       - ./ai-server/models:/app/models   # Mount trained models

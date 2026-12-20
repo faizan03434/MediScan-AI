@@ -8,12 +8,14 @@ Called exclusively by the .NET API gateway.
 import time
 import structlog
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.responses import JSONResponse
 
-from config import get_settings, is_development, validate_runtime_settings
+from config import docs_enabled, get_settings, is_development, validate_runtime_settings
 from routers import screening_preview, document_ocr, model_status, capture_guidance, image_storage
+from utils.auth_utils import verify_api_key
 
 logger = structlog.get_logger()
 
@@ -48,8 +50,9 @@ app = FastAPI(
         "capture guidance, image normalisation and model-readiness reporting are available."
     ),
     version="1.0.0",
-    docs_url="/docs",
-    redoc_url="/redoc",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
     lifespan=lifespan,
 )
 app.include_router(capture_guidance.router)
@@ -130,8 +133,29 @@ async def live():
     return {"status": "running", "clinical_inference_enabled": False}
 
 
+@app.get("/openapi.json", include_in_schema=False)
+async def custom_openapi():
+    if not docs_enabled(get_settings()):
+        raise HTTPException(status_code=404, detail="Not Found")
+    return app.openapi()
+
+
+@app.get("/docs", include_in_schema=False)
+async def custom_swagger_ui():
+    if not docs_enabled(get_settings()):
+        raise HTTPException(status_code=404, detail="Not Found")
+    return get_swagger_ui_html(openapi_url="/openapi.json", title=f"{app.title} - Docs")
+
+
+@app.get("/redoc", include_in_schema=False)
+async def custom_redoc_ui():
+    if not docs_enabled(get_settings()):
+        raise HTTPException(status_code=404, detail="Not Found")
+    return get_redoc_html(openapi_url="/openapi.json", title=f"{app.title} - ReDoc")
+
+
 @app.get("/health", tags=["Info"])
-async def health():
+async def health(_: str = Depends(verify_api_key)):
     import torch
     return {
         "status": "healthy",
@@ -141,7 +165,7 @@ async def health():
 
 
 @app.get("/models/status", tags=["Info"])
-async def models_status():
+async def models_status(_: str = Depends(verify_api_key)):
     """Check which trained model files exist."""
     import os
     settings = get_settings()
@@ -158,9 +182,10 @@ async def models_status():
     status = {}
     for name, filename in model_files.items():
         path = os.path.join(settings.models_dir, filename)
+        exists = os.path.exists(path)
         status[name] = {
-            "exists": os.path.exists(path),
-            "path": path,
-            "status": "present_unvalidated" if os.path.exists(path) else "not_trained_yet"
+            "exists": exists,
+            "filename": filename,
+            "status": "present_unvalidated" if exists else "not_trained_yet"
         }
     return {"models": status, "clinical_inference_enabled": False, "mode": "research_preview"}

@@ -1,4 +1,5 @@
 using MediScan.API.Services;
+using Microsoft.Extensions.Configuration;
 
 namespace MediScan.Tests;
 
@@ -79,5 +80,23 @@ public class EmailOtpTests
         Assert.Throws<ArgumentException>(() => store.Issue("a@example.com", "password_reset", null));
         Assert.NotNull(store.Issue("b@example.com", "password_reset", null));
         Assert.NotNull(store.Issue("a@example.com", "registration", null));
+    }
+
+    [Fact]
+    public async Task SmtpSenderRequiresExplicitCredentialsBeforeAttemptingDelivery()
+    {
+        var emptyConfig = new ConfigurationBuilder().Build();
+        var unconfigured = new SmtpEmailSender(emptyConfig);
+        Assert.False(unconfigured.IsConfigured);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            unconfigured.SendCodeAsync("member@example.com", "123456", "registration"));
+
+        var configured = new SmtpEmailSender(new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Email:Smtp:Username"] = "noreply@example.com",
+                ["Email:Smtp:Password"] = "app-password-placeholder"
+            }).Build());
+        Assert.True(configured.IsConfigured);
     }
 }

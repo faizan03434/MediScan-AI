@@ -1,14 +1,16 @@
+import sys
+import types
 import unittest
 from unittest.mock import patch
 from fastapi.testclient import TestClient
-from config import Settings, validate_runtime_settings
+from config import Settings, docs_enabled, validate_runtime_settings
 from main import app
 
 STRONG_KEY = 'k' * 48
 
 
-def settings(environment, api_key):
-    return Settings(_env_file=None, environment=environment, api_key=api_key)
+def settings(environment, api_key, debug=False):
+    return Settings(_env_file=None, environment=environment, api_key=api_key, debug=debug)
 
 
 class RuntimeSettingsTests(unittest.TestCase):
@@ -38,3 +40,39 @@ class RuntimeSettingsTests(unittest.TestCase):
         with patch('main.get_settings', return_value=settings('production', STRONG_KEY)):
             with TestClient(app) as client:
                 self.assertEqual(client.get('/health/live').status_code, 200)
+
+    def test_docs_disabled_by_default_and_outside_development(self):
+        self.assertFalse(docs_enabled(settings('development', 'internal-dev-key', debug=False)))
+        self.assertFalse(docs_enabled(settings('production', STRONG_KEY, debug=True)))
+        self.assertTrue(docs_enabled(settings('development', 'internal-dev-key', debug=True)))
+
+        for current in (
+            settings('development', 'internal-dev-key', debug=False),
+            settings('production', STRONG_KEY, debug=True),
+        ):
+            with self.subTest(environment=current.environment, debug=current.debug):
+                with patch('main.get_settings', return_value=current):
+                    with TestClient(app) as client:
+                        for path in ('/docs', '/redoc', '/openapi.json'):
+                            self.assertEqual(client.get(path).status_code, 404)
+
+        dev_debug = settings('development', 'internal-dev-key', debug=True)
+        with patch('main.get_settings', return_value=dev_debug):
+            with TestClient(app) as client:
+                for path in ('/docs', '/redoc', '/openapi.json'):
+                    self.assertEqual(client.get(path).status_code, 200)
+
+    def test_diagnostic_endpoints_require_api_key(self):
+        fake_cuda = types.SimpleNamespace(is_available=lambda: False, get_device_name=lambda _: None)
+        fake_torch = types.SimpleNamespace(cuda=fake_cuda)
+        headers = {'Authorization': 'Bearer internal-dev-key'}
+        with patch.dict(sys.modules, {'torch': fake_torch}):
+            with TestClient(app) as client:
+                for path in ('/health', '/models/status'):
+                    self.assertIn(client.get(path).status_code, (401, 403))
+                health_resp = client.get('/health', headers=headers)
+                self.assertEqual(health_resp.status_code, 200)
+                self.assertEqual(health_resp.json()['status'], 'healthy')
+                models_resp = client.get('/models/status', headers=headers)
+                self.assertEqual(models_resp.status_code, 200)
+                self.assertFalse(models_resp.json()['clinical_inference_enabled'])

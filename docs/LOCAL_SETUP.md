@@ -67,10 +67,11 @@ pip install -r requirements.txt
 # Copy env file
 copy .env.example .env
 
-# Start server
-uvicorn main:app --reload --port 8000
-# Runs on: http://localhost:8000
-# Docs:    http://localhost:8000/docs
+# Start server (bind to loopback)
+uvicorn main:app --reload --host 127.0.0.1 --port 8000
+# Runs on: http://127.0.0.1:8000
+# Liveness: http://127.0.0.1:8000/health/live
+# Docs:    http://127.0.0.1:8000/docs (requires AI_ENVIRONMENT=development and AI_DEBUG=true)
 ```
 
 ---

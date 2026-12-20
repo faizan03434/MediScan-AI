@@ -42,6 +42,11 @@ def is_development(settings: Settings) -> bool:
     return settings.environment.strip().lower() == "development"
 
 
+def docs_enabled(settings: Settings) -> bool:
+    """Serve /docs, /redoc and /openapi.json only in development with AI_DEBUG=true."""
+    return is_development(settings) and settings.debug
+
+
 def validate_runtime_settings(settings: Settings) -> None:
     """Refuse to start outside development with a weak or well-known key.
 
