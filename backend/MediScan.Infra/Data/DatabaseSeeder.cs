@@ -97,7 +97,7 @@ public static class DatabaseSeeder
                 UserName    = patientEmail,
                 Role        = "User",
                 Gender      = "Male",
-                DateOfBirth = new DateTime(1990, 5, 15),
+                DateOfBirth = new DateTime(1990, 5, 15, 0, 0, 0, DateTimeKind.Utc),
                 WeightKg    = 75,
                 HeightCm    = 175,
                 BloodGroup  = "O+",
