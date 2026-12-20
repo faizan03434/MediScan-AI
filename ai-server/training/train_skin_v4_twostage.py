@@ -1,4 +1,5 @@
 import argparse
+import copy
 import csv
 import hashlib
 import json
@@ -12,6 +13,7 @@ import numpy as np
 import timm
 import timm.data
 import torch
+import torch.nn.functional as F
 from PIL import Image, ImageOps
 from sklearn.impute import SimpleImputer
 from sklearn.metrics import accuracy_score, balanced_accuracy_score, classification_report, confusion_matrix
@@ -524,17 +526,81 @@ def set_train_mode_with_frozen_eval(model: nn.Module, frozen_modules: list[nn.Mo
         mod.eval()
 
 
-def build_transforms(img_size: int, mean: tuple[float, ...], std: tuple[float, ...]):
+class ModelEMA:
+    def __init__(self, model: nn.Module, decay: float = 0.995) -> None:
+        if not 0.0 < decay < 1.0:
+            raise ValueError(f"EMA decay must be in (0, 1), got {decay}")
+        self.decay = float(decay)
+        self.updates = 0
+        self.module = copy.deepcopy(model).eval()
+        for p in self.module.parameters():
+            p.requires_grad_(False)
+
+    @torch.no_grad()
+    def update(self, model: nn.Module) -> None:
+        self.updates += 1
+        d = min(self.decay, (1.0 + self.updates) / (10.0 + self.updates))
+        ema_state = self.module.state_dict()
+        src_state = model.state_dict()
+        for key, ema_val in ema_state.items():
+            src_val = src_state[key].detach()
+            if ema_val.dtype.is_floating_point:
+                ema_val.mul_(d).add_(src_val, alpha=1.0 - d)
+            else:
+                ema_val.copy_(src_val)
+
+
+def build_warmup_cosine_scheduler(
+    optimizer: torch.optim.Optimizer,
+    total_epochs: int,
+    warmup_epochs: int,
+    start_factor: float = 0.1,
+    min_lr_ratio: float = 1e-3,
+) -> torch.optim.lr_scheduler.LambdaLR:
+    total_epochs = max(1, int(total_epochs))
+    warmup_epochs = max(0, min(int(warmup_epochs), total_epochs))
+
+    def lr_lambda(epoch_idx: int) -> float:
+        if warmup_epochs > 0 and epoch_idx < warmup_epochs:
+            if warmup_epochs == 1:
+                return 1.0
+            progress = epoch_idx / float(warmup_epochs - 1)
+            return start_factor + (1.0 - start_factor) * progress
+        cosine_steps = max(1, total_epochs - warmup_epochs)
+        step = min(max(0, epoch_idx - warmup_epochs), cosine_steps)
+        cosine = 0.5 * (1.0 + math.cos(math.pi * step / float(cosine_steps)))
+        return min_lr_ratio + (1.0 - min_lr_ratio) * cosine
+
+    return torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda=lr_lambda)
+
+
+def build_transforms(
+    img_size: int,
+    mean: tuple[float, ...],
+    std: tuple[float, ...],
+    gradual_aug: bool = False,
+):
     eval_resize = int(round(img_size / 0.875))
-    train_tf = transforms.Compose([
-        transforms.RandomResizedCrop(img_size, scale=(0.8, 1.0), ratio=(0.9, 1.1)),
-        transforms.RandomHorizontalFlip(p=0.5),
-        transforms.RandomVerticalFlip(p=0.5),
-        transforms.RandomRotation(degrees=20),
-        transforms.ColorJitter(brightness=0.1, contrast=0.1),
-        transforms.ToTensor(),
-        transforms.Normalize(mean=mean, std=std),
-    ])
+    if gradual_aug:
+        train_tf = transforms.Compose([
+            transforms.RandomResizedCrop(img_size, scale=(0.8, 1.0), ratio=(0.9, 1.1)),
+            transforms.RandomHorizontalFlip(p=0.5),
+            transforms.RandomAffine(degrees=15, translate=(0.05, 0.05)),
+            transforms.ColorJitter(brightness=0.15, contrast=0.15, saturation=0.12, hue=0.02),
+            transforms.ToTensor(),
+            transforms.Normalize(mean=mean, std=std),
+            transforms.RandomErasing(p=0.15, scale=(0.02, 0.1)),
+        ])
+    else:
+        train_tf = transforms.Compose([
+            transforms.RandomResizedCrop(img_size, scale=(0.8, 1.0), ratio=(0.9, 1.1)),
+            transforms.RandomHorizontalFlip(p=0.5),
+            transforms.RandomVerticalFlip(p=0.5),
+            transforms.RandomRotation(degrees=15),
+            transforms.ColorJitter(brightness=0.1, contrast=0.1),
+            transforms.ToTensor(),
+            transforms.Normalize(mean=mean, std=std),
+        ])
     eval_tf = transforms.Compose([
         transforms.Resize(eval_resize),
         transforms.CenterCrop(img_size),
@@ -571,6 +637,8 @@ def run_visual_epoch(
     autocast_fn,
     device: torch.device,
     frozen_modules: list[nn.Module] | None = None,
+    mixup_alpha: float = 0.0,
+    ema: ModelEMA | None = None,
 ) -> float:
     set_train_mode_with_frozen_eval(model, frozen_modules or [])
     total_loss, total_items = 0.0, 0
@@ -578,12 +646,24 @@ def run_visual_epoch(
         images = images.to(device, non_blocking=True)
         labels = labels.to(device, non_blocking=True)
         optimizer.zero_grad(set_to_none=True)
-        with autocast_fn():
-            logits = model(images)
-            loss = criterion(logits, labels)
+        use_mixup = mixup_alpha > 0.0 and images.size(0) > 1
+        if use_mixup:
+            lam = float(np.random.beta(mixup_alpha, mixup_alpha))
+            perm = torch.randperm(images.size(0), device=device)
+            mixed_images = lam * images + (1.0 - lam) * images[perm]
+            labels_b = labels[perm]
+            with autocast_fn():
+                logits = model(mixed_images)
+                loss = lam * criterion(logits, labels) + (1.0 - lam) * criterion(logits, labels_b)
+        else:
+            with autocast_fn():
+                logits = model(images)
+                loss = criterion(logits, labels)
         scaler.scale(loss).backward()
         scaler.step(optimizer)
         scaler.update()
+        if ema is not None:
+            ema.update(model)
         total_loss += loss.item() * labels.size(0)
         total_items += labels.size(0)
     return total_loss / max(total_items, 1)
@@ -598,6 +678,7 @@ def run_multimodal_epoch(
     autocast_fn,
     device: torch.device,
     frozen_modules: list[nn.Module] | None = None,
+    ema: ModelEMA | None = None,
 ) -> float:
     set_train_mode_with_frozen_eval(model, frozen_modules or [])
     total_loss, total_items = 0.0, 0
@@ -613,6 +694,8 @@ def run_multimodal_epoch(
         scaler.scale(loss).backward()
         scaler.step(optimizer)
         scaler.update()
+        if ema is not None:
+            ema.update(model)
         total_loss += loss.item() * labels.size(0)
         total_items += labels.size(0)
     return total_loss / max(total_items, 1)
@@ -743,6 +826,158 @@ def check_output_dir(output_dir: Path) -> None:
         raise ValueError(f"Output directory {output_dir} already contains weights.pt; choose a new --output path")
 
 
+class TemperatureScaler(nn.Module):
+    def __init__(self, init_temp: float = 1.0) -> None:
+        super().__init__()
+        self.log_temp = nn.Parameter(torch.tensor([math.log(max(init_temp, 0.05))], dtype=torch.float32))
+
+    def temperature(self) -> torch.Tensor:
+        return torch.exp(self.log_temp).clamp(min=0.05, max=20.0)
+
+    def forward(self, logits: torch.Tensor) -> torch.Tensor:
+        return logits / self.temperature()
+
+
+def fit_temperature(val_logits: torch.Tensor, val_truth: list[int]) -> tuple[float, float, float]:
+    logits = val_logits.detach().float().cpu()
+    targets = torch.tensor(val_truth, dtype=torch.long)
+    nll_before = float(F.cross_entropy(logits, targets).item())
+
+    scaler = TemperatureScaler(init_temp=1.0)
+    optimizer = torch.optim.LBFGS([scaler.log_temp], lr=0.1, max_iter=50, line_search_fn="strong_wolfe")
+
+    def closure():
+        optimizer.zero_grad()
+        loss = F.cross_entropy(scaler(logits), targets)
+        loss.backward()
+        return loss
+
+    optimizer.step(closure)
+    with torch.no_grad():
+        temp_val = float(scaler.temperature().item())
+        nll_after = float(F.cross_entropy(logits / temp_val, targets).item())
+
+    if not math.isfinite(nll_after) or nll_after > nll_before:
+        adam_scaler = TemperatureScaler(init_temp=1.0)
+        adam_opt = torch.optim.Adam([adam_scaler.log_temp], lr=0.05)
+        for _ in range(200):
+            adam_opt.zero_grad()
+            loss = F.cross_entropy(adam_scaler(logits), targets)
+            loss.backward()
+            adam_opt.step()
+        with torch.no_grad():
+            cand_temp = float(adam_scaler.temperature().item())
+            cand_nll = float(F.cross_entropy(logits / cand_temp, targets).item())
+        if math.isfinite(cand_nll) and cand_nll <= nll_before:
+            return cand_temp, nll_before, cand_nll
+        return 1.0, nll_before, nll_before
+
+    return temp_val, nll_before, nll_after
+
+
+def compute_ece(probs: torch.Tensor, truth: list[int], n_bins: int = 10) -> float:
+    probs_f = probs.detach().float().cpu()
+    targets = torch.tensor(truth, dtype=torch.long)
+    if len(targets) == 0:
+        return 0.0
+    confidences, predictions = probs_f.max(dim=1)
+    accuracies = predictions.eq(targets).float()
+    bin_boundaries = torch.linspace(0.0, 1.0, n_bins + 1)
+    ece = 0.0
+    total = float(len(targets))
+    for idx in range(n_bins):
+        low = bin_boundaries[idx]
+        high = bin_boundaries[idx + 1]
+        if idx == 0:
+            in_bin = (confidences >= low) & (confidences <= high)
+        else:
+            in_bin = (confidences > low) & (confidences <= high)
+        count = int(in_bin.sum().item())
+        if count > 0:
+            avg_conf = float(confidences[in_bin].mean().item())
+            avg_acc = float(accuracies[in_bin].mean().item())
+            ece += (count / total) * abs(avg_acc - avg_conf)
+    return float(ece)
+
+
+def evaluate_selective_abstention(
+    probs: torch.Tensor,
+    truth: list[int],
+    classes: list[str],
+    threshold: float = 0.55,
+) -> dict:
+    probs_f = probs.detach().float().cpu()
+    confidences, predictions = probs_f.max(dim=1)
+    total = len(truth)
+    accepted_mask = [float(confidences[i].item()) >= threshold for i in range(total)]
+    accepted_truth = [truth[i] for i in range(total) if accepted_mask[i]]
+    accepted_preds = [int(predictions[i].item()) for i in range(total) if accepted_mask[i]]
+    accepted_count = len(accepted_truth)
+    abstained_count = total - accepted_count
+    coverage = float(accepted_count / total) if total > 0 else 0.0
+
+    if accepted_count == 0:
+        selective_acc = None
+        selective_bal_acc = None
+    else:
+        selective_acc = float(accuracy_score(accepted_truth, accepted_preds))
+        selective_bal_acc = float(balanced_accuracy_score(accepted_truth, accepted_preds))
+
+    per_class: dict[str, dict] = {}
+    for cls_idx, cls_name in enumerate(classes):
+        cls_indices = [i for i, y in enumerate(truth) if y == cls_idx]
+        cls_total = len(cls_indices)
+        cls_accepted = [i for i in cls_indices if accepted_mask[i]]
+        cls_abstained = cls_total - len(cls_accepted)
+        if len(cls_accepted) == 0:
+            cls_sel_recall = None
+        else:
+            correct = sum(1 for i in cls_accepted if int(predictions[i].item()) == cls_idx)
+            cls_sel_recall = float(correct / len(cls_accepted))
+        per_class[cls_name] = {
+            "total": int(cls_total),
+            "accepted": int(len(cls_accepted)),
+            "abstained": int(cls_abstained),
+            "abstention_rate": float(cls_abstained / cls_total) if cls_total > 0 else 0.0,
+            "selective_recall": cls_sel_recall,
+        }
+
+    return {
+        "threshold": float(threshold),
+        "total": int(total),
+        "accepted_count": int(accepted_count),
+        "abstained_count": int(abstained_count),
+        "coverage": coverage,
+        "selective_accuracy": selective_acc,
+        "selective_balanced_accuracy": selective_bal_acc,
+        "per_class_abstention": per_class,
+    }
+
+
+def build_stage2_checkpoint_bundle(
+    state_dict: dict[str, torch.Tensor],
+    arch: str,
+    img_size: int,
+    meta_dim: int,
+    classes: list[str],
+    calibration_temperature: float,
+    selected_tau: float,
+    abstain_threshold: float,
+    log_prior: torch.Tensor,
+) -> dict:
+    return {
+        "state_dict": state_dict,
+        "arch": str(arch),
+        "img_size": int(img_size),
+        "meta_dim": int(meta_dim),
+        "classes": [str(c) for c in classes],
+        "calibration_temperature": float(calibration_temperature),
+        "selected_tau": float(selected_tau),
+        "abstain_threshold": float(abstain_threshold),
+        "log_prior": [float(x) for x in log_prior.detach().cpu().tolist()],
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Two-stage 6-class skin training pipeline: Stage 1 curated visual pretraining + Stage 2 SkinDisNet multimodal adaptation"
@@ -758,11 +993,16 @@ def main() -> None:
     parser.add_argument("--img-size", type=int, default=None)
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--s1-warmup-epochs", type=int, default=3)
+    parser.add_argument("--s1-lr-warmup-epochs", type=int, default=5)
     parser.add_argument("--s1-finetune-epochs", type=int, default=30)
     parser.add_argument("--s1-warmup-lr", type=float, default=1e-3)
-    parser.add_argument("--s1-backbone-lr", type=float, default=5e-5)
+    parser.add_argument("--s1-backbone-lr", type=float, default=2e-5)
     parser.add_argument("--s1-head-lr", type=float, default=3e-4)
-    parser.add_argument("--s1-patience", type=int, default=8)
+    parser.add_argument("--s1-patience", type=int, default=12)
+    parser.add_argument("--ema-decay", type=float, default=0.995)
+    parser.add_argument("--mixup-alpha", type=float, default=0.2)
+    parser.add_argument("--randaugment", "--gradual-aug", dest="gradual_aug", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--s2-freeze-backbone", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--s2-warmup-epochs", type=int, default=3)
     parser.add_argument("--s2-epochs", type=int, default=25)
     parser.add_argument("--s2-warmup-lr", type=float, default=1e-3)
@@ -770,6 +1010,7 @@ def main() -> None:
     parser.add_argument("--s2-head-lr", type=float, default=3e-4)
     parser.add_argument("--s2-patience", type=int, default=8)
     parser.add_argument("--meta-dropout", type=float, default=0.5)
+    parser.add_argument("--abstain-threshold", type=float, default=0.55)
     parser.add_argument("--unfreeze-blocks", type=int, default=4)
     parser.add_argument("--weight-decay", type=float, default=0.05)
     parser.add_argument("--drop-path-rate", type=float, default=0.2)
@@ -782,12 +1023,18 @@ def main() -> None:
     img_size = args.img_size if args.img_size is not None else (280 if is_dinov2 else 288)
     if "patch14" in args.arch and img_size % 14 != 0:
         raise ValueError(f"--img-size must be divisible by 14 for {args.arch}, got {img_size}")
-    if args.s1_warmup_epochs < 0 or args.s1_finetune_epochs < 1:
-        raise ValueError("--s1-finetune-epochs must be >= 1 and --s1-warmup-epochs >= 0")
+    if args.s1_warmup_epochs < 0 or args.s1_finetune_epochs < 1 or args.s1_lr_warmup_epochs < 0:
+        raise ValueError("--s1-finetune-epochs must be >= 1 and warmup epochs >= 0")
     if args.s2_warmup_epochs < 0 or args.s2_epochs < 1:
         raise ValueError("--s2-epochs must be >= 1 and --s2-warmup-epochs >= 0")
     if not 0.0 <= args.meta_dropout <= 1.0:
         raise ValueError("--meta-dropout must be in [0.0, 1.0]")
+    if not (args.ema_decay == 0.0 or 0.0 < args.ema_decay < 1.0):
+        raise ValueError("--ema-decay must be 0.0 or in (0.0, 1.0)")
+    if args.mixup_alpha < 0.0:
+        raise ValueError("--mixup-alpha must be >= 0.0")
+    if not 0.0 <= args.abstain_threshold <= 1.0:
+        raise ValueError("--abstain-threshold must be in [0.0, 1.0]")
 
     check_output_dir(args.output)
     seed_everything(args.seed)
@@ -796,8 +1043,9 @@ def main() -> None:
     gpu_name = torch.cuda.get_device_name(0) if device.type == "cuda" else "CPU"
     print(
         f"Device: {device} ({gpu_name}) | Arch: {args.arch} | img_size={img_size} | "
-        f"s1_warmup={args.s1_warmup_epochs} s1_ft={args.s1_finetune_epochs} | "
-        f"s2_warmup={args.s2_warmup_epochs} s2_ft={args.s2_epochs} meta_dropout={args.meta_dropout}",
+        f"s1_warmup={args.s1_warmup_epochs} s1_lr_warmup={args.s1_lr_warmup_epochs} s1_ft={args.s1_finetune_epochs} | "
+        f"ema={args.ema_decay} mixup={args.mixup_alpha} gradual_aug={args.gradual_aug} | "
+        f"s2_freeze_backbone={args.s2_freeze_backbone} s2_ft={args.s2_epochs} abstain={args.abstain_threshold}",
         flush=True,
     )
 
@@ -829,12 +1077,13 @@ def main() -> None:
     mean, std = tuple(data_cfg["mean"]), tuple(data_cfg["std"])
     s1_model = s1_model.to(device)
 
-    train_tf, eval_tf = build_transforms(img_size, mean, std)
+    s1_train_tf, eval_tf = build_transforms(img_size, mean, std, gradual_aug=args.gradual_aug)
+    s2_train_tf, _ = build_transforms(img_size, mean, std, gradual_aug=False)
     pin = device.type == "cuda"
     criterion = nn.CrossEntropyLoss(label_smoothing=0.05)
     scaler, autocast_fn = make_amp(device)
 
-    s1_train_ds = SkinImageDataset(curated_splits["train"], classes, train_tf)
+    s1_train_ds = SkinImageDataset(curated_splits["train"], classes, s1_train_tf)
     s1_val_ds = SkinImageDataset(curated_splits["val"], classes, eval_tf)
     s1_test_ds = SkinImageDataset(curated_splits["test"], classes, eval_tf)
 
@@ -856,10 +1105,10 @@ def main() -> None:
     def save_stage1_ckpt(model_ref: SkinVisualNet, epoch_idx: int, val_bal: float) -> None:
         torch.save(
             {
-                "arch": args.arch,
-                "img_size": img_size,
-                "epoch": epoch_idx,
-                "val_balanced_accuracy": val_bal,
+                "arch": str(args.arch),
+                "img_size": int(img_size),
+                "epoch": int(epoch_idx),
+                "val_balanced_accuracy": float(val_bal),
                 "backbone": model_ref.backbone.state_dict(),
                 "head": model_ref.head.state_dict(),
             },
@@ -887,9 +1136,12 @@ def main() -> None:
 
     for p in s1_model.parameters():
         p.requires_grad_(True)
+    s1_ema = ModelEMA(s1_model, decay=args.ema_decay) if args.ema_decay > 0.0 else None
     print(
         f"==> Stage 1 Fine-tune: {args.arch} across all curated sources "
-        f"(up to {args.s1_finetune_epochs} epochs, backbone_lr={args.s1_backbone_lr}, head_lr={args.s1_head_lr}, patience={args.s1_patience})...",
+        f"(up to {args.s1_finetune_epochs} epochs, lr_warmup={args.s1_lr_warmup_epochs}, "
+        f"backbone_lr={args.s1_backbone_lr}, head_lr={args.s1_head_lr}, ema={args.ema_decay}, "
+        f"mixup={args.mixup_alpha}, patience={args.s1_patience})...",
         flush=True,
     )
     s1_opt = torch.optim.AdamW(
@@ -899,20 +1151,36 @@ def main() -> None:
         ],
         weight_decay=args.weight_decay,
     )
-    s1_sched = torch.optim.lr_scheduler.CosineAnnealingLR(s1_opt, T_max=args.s1_finetune_epochs, eta_min=1e-6)
+    s1_sched = build_warmup_cosine_scheduler(
+        s1_opt,
+        total_epochs=args.s1_finetune_epochs,
+        warmup_epochs=args.s1_lr_warmup_epochs,
+        start_factor=0.1,
+    )
     s1_stale = 0
 
     for step in range(1, args.s1_finetune_epochs + 1):
         global_epoch = args.s1_warmup_epochs + step
-        train_loss = run_visual_epoch(s1_model, s1_train_loader, criterion, s1_opt, scaler, autocast_fn, device)
+        train_loss = run_visual_epoch(
+            s1_model,
+            s1_train_loader,
+            criterion,
+            s1_opt,
+            scaler,
+            autocast_fn,
+            device,
+            mixup_alpha=args.mixup_alpha,
+            ema=s1_ema,
+        )
         s1_sched.step()
-        val_truth, val_logits = evaluate_visual_logits(s1_model, s1_val_loader, device, autocast_fn, tta=False)
+        eval_model = s1_ema.module if s1_ema is not None else s1_model
+        val_truth, val_logits = evaluate_visual_logits(eval_model, s1_val_loader, device, autocast_fn, tta=False)
         val_bal = float(balanced_accuracy_score(val_truth, val_logits.argmax(dim=1).tolist()))
         history.append({"stage": "stage1_finetune", "epoch": global_epoch, "train_loss": round(train_loss, 5), "val_balanced_accuracy": val_bal})
         marker = ""
         if val_bal > best_s1_val_bal:
             best_s1_val_bal, best_s1_epoch, s1_stale = val_bal, global_epoch, 0
-            save_stage1_ckpt(s1_model, global_epoch, val_bal)
+            save_stage1_ckpt(eval_model, global_epoch, val_bal)
             marker = " *best*"
         else:
             s1_stale += 1
@@ -931,10 +1199,11 @@ def main() -> None:
     print_eval_summary("STAGE 1 HELD-OUT TEST (Image-Only, 2-View TTA)", classes, s1_test_report)
 
     del s1_model
+    del s1_ema
     if device.type == "cuda":
         torch.cuda.empty_cache()
 
-    s2_train_ds = SkinMultimodalDataset(stage2_splits["train"], encoded_meta["train"], classes, train_tf)
+    s2_train_ds = SkinMultimodalDataset(stage2_splits["train"], encoded_meta["train"], classes, s2_train_tf)
     s2_val_ds = SkinMultimodalDataset(stage2_splits["val"], encoded_meta["val"], classes, eval_tf)
     s2_test_ds = SkinMultimodalDataset(stage2_splits["test"], encoded_meta["test"], classes, eval_tf)
 
@@ -961,70 +1230,110 @@ def main() -> None:
     head_params = list(s2_model.meta_mlp.parameters()) + list(s2_model.fusion_head.parameters())
     best_s2_val_bal = -1.0
     best_s2_epoch = 0
+    best_s2_state: dict[str, torch.Tensor] | None = None
 
-    if args.s2_warmup_epochs > 0:
-        print(f"==> Stage 2 Warmup: Frozen Stage 1 backbone ({args.s2_warmup_epochs} epochs, lr={args.s2_warmup_lr})...", flush=True)
+    if args.s2_freeze_backbone:
         for p in s2_model.backbone.parameters():
             p.requires_grad_(False)
         for p in head_params:
             p.requires_grad_(True)
-        s2_warmup_opt = torch.optim.AdamW(head_params, lr=args.s2_warmup_lr, weight_decay=args.weight_decay)
-        for epoch in range(1, args.s2_warmup_epochs + 1):
-            train_loss = run_multimodal_epoch(
-                s2_model, s2_train_loader, criterion, s2_warmup_opt, scaler, autocast_fn, device, frozen_modules=[s2_model.backbone]
-            )
-            val_truth, val_logits = evaluate_multimodal_logits(s2_model, s2_val_loader, device, autocast_fn, tta=False)
-            val_bal = float(balanced_accuracy_score(val_truth, val_logits.argmax(dim=1).tolist()))
-            history.append({"stage": "stage2_warmup", "epoch": epoch, "train_loss": round(train_loss, 5), "val_balanced_accuracy": val_bal})
-            if val_bal > best_s2_val_bal:
-                best_s2_val_bal, best_s2_epoch = val_bal, epoch
-                torch.save(s2_model.state_dict(), stage2_ckpt_path)
-            print(f"[S2 Warmup {epoch}/{args.s2_warmup_epochs}] loss={train_loss:.4f} | val_bal_acc={val_bal * 100:.2f}%", flush=True)
-
-    unfrozen_backbone_params, frozen_backbone_modules = freeze_early_backbone_stages(
-        s2_model.backbone, unfreeze_blocks=args.unfreeze_blocks
-    )
-    for p in head_params:
-        p.requires_grad_(True)
-
-    print(
-        f"==> Stage 2 Multimodal Adaptation: SkinDisNet train (n={len(stage2_splits['train'])}) "
-        f"(up to {args.s2_epochs} epochs, backbone_lr={args.s2_backbone_lr}, head_lr={args.s2_head_lr}, "
-        f"frozen_modules={len(frozen_backbone_modules)}, patience={args.s2_patience})...",
-        flush=True,
-    )
-    s2_opt = torch.optim.AdamW(
-        [
-            {"params": unfrozen_backbone_params, "lr": args.s2_backbone_lr},
-            {"params": head_params, "lr": args.s2_head_lr},
-        ],
-        weight_decay=args.weight_decay,
-    )
-    s2_sched = torch.optim.lr_scheduler.CosineAnnealingLR(s2_opt, T_max=args.s2_epochs, eta_min=1e-6)
-    s2_stale = 0
-
-    for step in range(1, args.s2_epochs + 1):
-        global_epoch = args.s2_warmup_epochs + step
-        train_loss = run_multimodal_epoch(
-            s2_model, s2_train_loader, criterion, s2_opt, scaler, autocast_fn, device, frozen_modules=frozen_backbone_modules
+        frozen_backbone_modules = [s2_model.backbone]
+        s2_ema = ModelEMA(s2_model, decay=args.ema_decay) if args.ema_decay > 0.0 else None
+        print(
+            f"==> Stage 2 Multimodal Adaptation (Frozen Backbone): SkinDisNet train (n={len(stage2_splits['train'])}) "
+            f"(up to {args.s2_epochs} epochs, head_lr={args.s2_head_lr}, ema={args.ema_decay}, patience={args.s2_patience})...",
+            flush=True,
         )
-        s2_sched.step()
-        val_truth, val_logits = evaluate_multimodal_logits(s2_model, s2_val_loader, device, autocast_fn, tta=False)
-        val_bal = float(balanced_accuracy_score(val_truth, val_logits.argmax(dim=1).tolist()))
-        history.append({"stage": "stage2_finetune", "epoch": global_epoch, "train_loss": round(train_loss, 5), "val_balanced_accuracy": val_bal})
-        marker = ""
-        if val_bal > best_s2_val_bal:
-            best_s2_val_bal, best_s2_epoch, s2_stale = val_bal, global_epoch, 0
-            torch.save(s2_model.state_dict(), stage2_ckpt_path)
-            marker = " *best*"
-        else:
-            s2_stale += 1
-        print(f"[S2 Finetune {step}/{args.s2_epochs}] loss={train_loss:.4f} | val_bal_acc={val_bal * 100:.2f}%{marker}", flush=True)
-        if s2_stale >= args.s2_patience:
-            print(f"Stage 2 early stopping after {s2_stale} epochs without val improvement.", flush=True)
-            break
+        s2_opt = torch.optim.AdamW(head_params, lr=args.s2_head_lr, weight_decay=args.weight_decay)
+        s2_sched = torch.optim.lr_scheduler.CosineAnnealingLR(s2_opt, T_max=args.s2_epochs, eta_min=1e-6)
+        s2_stale = 0
+        for step in range(1, args.s2_epochs + 1):
+            train_loss = run_multimodal_epoch(
+                s2_model, s2_train_loader, criterion, s2_opt, scaler, autocast_fn, device, frozen_modules=frozen_backbone_modules, ema=s2_ema
+            )
+            s2_sched.step()
+            eval_model = s2_ema.module if s2_ema is not None else s2_model
+            val_truth, val_logits = evaluate_multimodal_logits(eval_model, s2_val_loader, device, autocast_fn, tta=False)
+            val_bal = float(balanced_accuracy_score(val_truth, val_logits.argmax(dim=1).tolist()))
+            history.append({"stage": "stage2_frozen_backbone", "epoch": step, "train_loss": round(train_loss, 5), "val_balanced_accuracy": val_bal})
+            marker = ""
+            if val_bal > best_s2_val_bal:
+                best_s2_val_bal, best_s2_epoch, s2_stale = val_bal, step, 0
+                best_s2_state = {k: v.detach().cpu().clone() for k, v in eval_model.state_dict().items()}
+                marker = " *best*"
+            else:
+                s2_stale += 1
+            print(f"[S2 Frozen {step}/{args.s2_epochs}] loss={train_loss:.4f} | val_bal_acc={val_bal * 100:.2f}%{marker}", flush=True)
+            if s2_stale >= args.s2_patience:
+                print(f"Stage 2 early stopping after {s2_stale} epochs without val improvement.", flush=True)
+                break
+    else:
+        if args.s2_warmup_epochs > 0:
+            print(f"==> Stage 2 Warmup: Frozen Stage 1 backbone ({args.s2_warmup_epochs} epochs, lr={args.s2_warmup_lr})...", flush=True)
+            for p in s2_model.backbone.parameters():
+                p.requires_grad_(False)
+            for p in head_params:
+                p.requires_grad_(True)
+            s2_warmup_opt = torch.optim.AdamW(head_params, lr=args.s2_warmup_lr, weight_decay=args.weight_decay)
+            for epoch in range(1, args.s2_warmup_epochs + 1):
+                train_loss = run_multimodal_epoch(
+                    s2_model, s2_train_loader, criterion, s2_warmup_opt, scaler, autocast_fn, device, frozen_modules=[s2_model.backbone]
+                )
+                val_truth, val_logits = evaluate_multimodal_logits(s2_model, s2_val_loader, device, autocast_fn, tta=False)
+                val_bal = float(balanced_accuracy_score(val_truth, val_logits.argmax(dim=1).tolist()))
+                history.append({"stage": "stage2_warmup", "epoch": epoch, "train_loss": round(train_loss, 5), "val_balanced_accuracy": val_bal})
+                if val_bal > best_s2_val_bal:
+                    best_s2_val_bal, best_s2_epoch = val_bal, epoch
+                    best_s2_state = {k: v.detach().cpu().clone() for k, v in s2_model.state_dict().items()}
+                print(f"[S2 Warmup {epoch}/{args.s2_warmup_epochs}] loss={train_loss:.4f} | val_bal_acc={val_bal * 100:.2f}%", flush=True)
 
-    s2_model.load_state_dict(torch.load(stage2_ckpt_path, map_location=device, weights_only=True))
+        unfrozen_backbone_params, frozen_backbone_modules = freeze_early_backbone_stages(
+            s2_model.backbone, unfreeze_blocks=args.unfreeze_blocks
+        )
+        for p in head_params:
+            p.requires_grad_(True)
+        s2_ema = ModelEMA(s2_model, decay=args.ema_decay) if args.ema_decay > 0.0 else None
+
+        print(
+            f"==> Stage 2 Multimodal Adaptation (Partial Unfreeze): SkinDisNet train (n={len(stage2_splits['train'])}) "
+            f"(up to {args.s2_epochs} epochs, backbone_lr={args.s2_backbone_lr}, head_lr={args.s2_head_lr}, "
+            f"frozen_modules={len(frozen_backbone_modules)}, ema={args.ema_decay}, patience={args.s2_patience})...",
+            flush=True,
+        )
+        s2_opt = torch.optim.AdamW(
+            [
+                {"params": unfrozen_backbone_params, "lr": args.s2_backbone_lr},
+                {"params": head_params, "lr": args.s2_head_lr},
+            ],
+            weight_decay=args.weight_decay,
+        )
+        s2_sched = torch.optim.lr_scheduler.CosineAnnealingLR(s2_opt, T_max=args.s2_epochs, eta_min=1e-6)
+        s2_stale = 0
+
+        for step in range(1, args.s2_epochs + 1):
+            global_epoch = args.s2_warmup_epochs + step
+            train_loss = run_multimodal_epoch(
+                s2_model, s2_train_loader, criterion, s2_opt, scaler, autocast_fn, device, frozen_modules=frozen_backbone_modules, ema=s2_ema
+            )
+            s2_sched.step()
+            eval_model = s2_ema.module if s2_ema is not None else s2_model
+            val_truth, val_logits = evaluate_multimodal_logits(eval_model, s2_val_loader, device, autocast_fn, tta=False)
+            val_bal = float(balanced_accuracy_score(val_truth, val_logits.argmax(dim=1).tolist()))
+            history.append({"stage": "stage2_finetune", "epoch": global_epoch, "train_loss": round(train_loss, 5), "val_balanced_accuracy": val_bal})
+            marker = ""
+            if val_bal > best_s2_val_bal:
+                best_s2_val_bal, best_s2_epoch, s2_stale = val_bal, global_epoch, 0
+                best_s2_state = {k: v.detach().cpu().clone() for k, v in eval_model.state_dict().items()}
+                marker = " *best*"
+            else:
+                s2_stale += 1
+            print(f"[S2 Finetune {step}/{args.s2_epochs}] loss={train_loss:.4f} | val_bal_acc={val_bal * 100:.2f}%{marker}", flush=True)
+            if s2_stale >= args.s2_patience:
+                print(f"Stage 2 early stopping after {s2_stale} epochs without val improvement.", flush=True)
+                break
+
+    assert best_s2_state is not None
+    s2_model.load_state_dict(best_s2_state, strict=True)
     s2_val_truth, s2_val_logits = evaluate_multimodal_logits(s2_model, s2_val_loader, device, autocast_fn, tta=True, zero_metadata=False)
     s2_test_truth, s2_test_logits_real = evaluate_multimodal_logits(s2_model, s2_test_loader, device, autocast_fn, tta=True, zero_metadata=False)
     s2_test_truth_zero, s2_test_logits_zero = evaluate_multimodal_logits(s2_model, s2_test_loader, device, autocast_fn, tta=True, zero_metadata=True)
@@ -1038,22 +1347,68 @@ def main() -> None:
         flush=True,
     )
 
+    s2_val_logits_adj = s2_val_logits - best_tau * s2_log_prior
+    s2_test_logits_real_adj = s2_test_logits_real - best_tau * s2_log_prior
+    s2_test_logits_zero_adj = s2_test_logits_zero - best_tau * s2_log_prior
+
+    cal_temp, val_nll_before, val_nll_after = fit_temperature(s2_val_logits_adj, s2_val_truth)
+    val_ece_before = compute_ece(F.softmax(s2_val_logits_adj, dim=1), s2_val_truth, n_bins=10)
+    val_ece_after = compute_ece(F.softmax(s2_val_logits_adj / cal_temp, dim=1), s2_val_truth, n_bins=10)
+
+    test_real_probs_before = F.softmax(s2_test_logits_real_adj, dim=1)
+    test_real_probs_after = F.softmax(s2_test_logits_real_adj / cal_temp, dim=1)
+    test_real_ece_before = compute_ece(test_real_probs_before, s2_test_truth, n_bins=10)
+    test_real_ece_after = compute_ece(test_real_probs_after, s2_test_truth, n_bins=10)
+    test_real_abstention = evaluate_selective_abstention(
+        test_real_probs_after, s2_test_truth, classes, threshold=args.abstain_threshold
+    )
+
+    test_zero_probs_before = F.softmax(s2_test_logits_zero_adj, dim=1)
+    test_zero_probs_after = F.softmax(s2_test_logits_zero_adj / cal_temp, dim=1)
+    test_zero_ece_before = compute_ece(test_zero_probs_before, s2_test_truth_zero, n_bins=10)
+    test_zero_ece_after = compute_ece(test_zero_probs_after, s2_test_truth_zero, n_bins=10)
+    test_zero_abstention = evaluate_selective_abstention(
+        test_zero_probs_after, s2_test_truth_zero, classes, threshold=args.abstain_threshold
+    )
+
+    stage2_bundle = build_stage2_checkpoint_bundle(
+        state_dict=best_s2_state,
+        arch=args.arch,
+        img_size=img_size,
+        meta_dim=meta_dim,
+        classes=classes,
+        calibration_temperature=cal_temp,
+        selected_tau=best_tau,
+        abstain_threshold=args.abstain_threshold,
+        log_prior=s2_log_prior,
+    )
+    torch.save(stage2_bundle, stage2_ckpt_path)
+
     s2_val_raw_report = build_eval_report(s2_val_truth, s2_val_logits.argmax(dim=1).tolist(), classes)
-    s2_val_adj_report = build_eval_report(s2_val_truth, (s2_val_logits - best_tau * s2_log_prior).argmax(dim=1).tolist(), classes)
+    s2_val_adj_report = build_eval_report(s2_val_truth, s2_val_logits_adj.argmax(dim=1).tolist(), classes)
 
     s2_test_real_raw = build_eval_report(s2_test_truth, s2_test_logits_real.argmax(dim=1).tolist(), classes)
-    s2_test_real_adj = build_eval_report(
-        s2_test_truth, (s2_test_logits_real - best_tau * s2_log_prior).argmax(dim=1).tolist(), classes
-    )
+    s2_test_real_adj = build_eval_report(s2_test_truth, s2_test_logits_real_adj.argmax(dim=1).tolist(), classes)
     s2_test_zero_raw = build_eval_report(s2_test_truth_zero, s2_test_logits_zero.argmax(dim=1).tolist(), classes)
-    s2_test_zero_adj = build_eval_report(
-        s2_test_truth_zero, (s2_test_logits_zero - best_tau * s2_log_prior).argmax(dim=1).tolist(), classes
-    )
+    s2_test_zero_adj = build_eval_report(s2_test_truth_zero, s2_test_logits_zero_adj.argmax(dim=1).tolist(), classes)
 
     print_eval_summary("STAGE 2 HELD-OUT TEST (Real Metadata, Raw 2-View TTA)", classes, s2_test_real_raw)
     print_eval_summary(f"STAGE 2 HELD-OUT TEST (Real Metadata, Logit-Adjusted tau={best_tau:.2f})", classes, s2_test_real_adj)
     print_eval_summary("STAGE 2 HELD-OUT TEST ABLATION (Zeroed Metadata, Raw 2-View TTA)", classes, s2_test_zero_raw)
     print_eval_summary(f"STAGE 2 HELD-OUT TEST ABLATION (Zeroed Metadata, Logit-Adjusted tau={best_tau:.2f})", classes, s2_test_zero_adj)
+    sel_acc_str = (
+        f"{test_real_abstention['selective_accuracy'] * 100:.2f}%"
+        if test_real_abstention["selective_accuracy"] is not None
+        else "N/A"
+    )
+    print(
+        f"Calibration (Val-fitted T={cal_temp:.4f}) | Val NLL: {val_nll_before:.4f} -> {val_nll_after:.4f} | "
+        f"Val ECE: {val_ece_before:.4f} -> {val_ece_after:.4f} | "
+        f"Test ECE: {test_real_ece_before:.4f} -> {test_real_ece_after:.4f} | "
+        f"Abstain@{args.abstain_threshold:.2f}: coverage={test_real_abstention['coverage'] * 100:.2f}% "
+        f"({test_real_abstention['accepted_count']}/{test_real_abstention['total']}), selective_acc={sel_acc_str}",
+        flush=True,
+    )
 
     (args.output / "training_history.json").write_text(json.dumps(history, indent=2), encoding="utf-8")
 
@@ -1066,6 +1421,13 @@ def main() -> None:
         "classes": classes,
         "meta_dim": meta_dim,
         "meta_dropout": args.meta_dropout,
+        "ema_decay": args.ema_decay,
+        "mixup_alpha": args.mixup_alpha,
+        "gradual_aug": args.gradual_aug,
+        "s1_lr_warmup_epochs": args.s1_lr_warmup_epochs,
+        "s2_freeze_backbone": args.s2_freeze_backbone,
+        "calibration_temperature": cal_temp,
+        "abstain_threshold": args.abstain_threshold,
         "metadata_columns": col_map,
         "curated_dir": str(args.curated_dir),
         "skindisnet_manifest": str(args.skindisnet_manifest),
@@ -1083,6 +1445,23 @@ def main() -> None:
             "selected_tau": best_tau,
             "val_sweep": tau_sweep,
             "stage2_train_class_priors": {cls: float(s2_class_priors[i]) for i, cls in enumerate(classes)},
+        },
+        "calibration": {
+            "fitted_on_split": "val",
+            "calibration_temperature": cal_temp,
+            "val_nll_before": val_nll_before,
+            "val_nll_after": val_nll_after,
+            "val_ece_before": val_ece_before,
+            "val_ece_after": val_ece_after,
+            "test_real_metadata_ece_before": test_real_ece_before,
+            "test_real_metadata_ece_after": test_real_ece_after,
+            "test_zeroed_metadata_ece_before": test_zero_ece_before,
+            "test_zeroed_metadata_ece_after": test_zero_ece_after,
+            "n_bins": 10,
+        },
+        "selective_abstention": {
+            "test_real_metadata": test_real_abstention,
+            "test_zeroed_metadata": test_zero_abstention,
         },
         "validation_reports": {
             "stage1_image_only_val": s1_val_report,

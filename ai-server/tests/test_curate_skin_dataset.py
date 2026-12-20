@@ -170,6 +170,18 @@ class CurateSkinDatasetTests(unittest.TestCase):
             kaggle_meta = json.loads((out_dir / "dataset-metadata.json").read_text(encoding="utf-8"))
             self.assertEqual(kaggle_meta["id"], "mediscanuser/curated-bundle")
             self.assertTrue(kaggle_meta["isPrivate"])
+            self.assertGreaterEqual(len(kaggle_meta["title"]), 6)
+            self.assertLessEqual(len(kaggle_meta["title"]), 50)
+
+            for sample_name in (
+                "mediscan_skin_6class_v1",
+                "mediscan_skin_6class_v2_with_extremely_long_custom_suffix_name",
+                "v2",
+                "",
+            ):
+                formatted_title = curate.format_kaggle_title(sample_name)
+                self.assertGreaterEqual(len(formatted_title), 6)
+                self.assertLessEqual(len(formatted_title), 50)
 
             with self.assertRaises(FileExistsError):
                 curate.curate_dataset(skindisnet_manifest=manifest_path, output_dir=out_dir)

@@ -371,6 +371,28 @@ def export_image(src_path: Path, dest_path: Path, fmt: str) -> None:
             rgb.save(dest_path, format="PNG")
 
 
+def format_kaggle_title(dataset_name: str, min_len: int = 6, max_len: int = 50) -> str:
+    clean_name = " ".join(dataset_name.strip().split())
+    prefix = "MediScan Skin 6-Class"
+    if not clean_name:
+        title = prefix
+    else:
+        candidate = f"{prefix} ({clean_name})"
+        if len(candidate) <= max_len:
+            title = candidate
+        else:
+            avail = max_len - len(prefix) - 3
+            if avail >= 3:
+                title = f"{prefix} ({clean_name[:avail].rstrip('_- ')})"
+            else:
+                title = prefix[:max_len]
+    if len(title) > max_len:
+        title = title[:max_len].rstrip()
+    if len(title) < min_len:
+        title = "MediScan Skin Dataset"[:max_len]
+    return title
+
+
 def curate_dataset(
     skindisnet_manifest: Path,
     output_dir: Path,
@@ -569,7 +591,7 @@ def curate_dataset(
 
     dataset_slug = slugify(output_dir.name)
     kaggle_meta = {
-        "title": f"MediScan Skin 6-Class Curated ({output_dir.name})",
+        "title": format_kaggle_title(output_dir.name),
         "id": f"{kaggle_username}/{dataset_slug}",
         "licenses": [{"name": "other" if non_commercial_sources else "CC-BY-4.0"}],
         "isPrivate": True,

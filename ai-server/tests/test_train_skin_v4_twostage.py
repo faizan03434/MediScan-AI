@@ -249,6 +249,107 @@ class TestTrainSkinV4TwoStage(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "already contains weights.pt"):
                 self.v4.check_output_dir(out_dir)
 
+    def test_ema_monotonicity_and_warmup_cosine_and_derm_safe_aug(self) -> None:
+        model = nn.Linear(4, 2, bias=False)
+        nn.init.zeros_(model.weight)
+        ema = self.v4.ModelEMA(model, decay=0.9)
+        self.assertFalse(ema.module.training)
+        with torch.no_grad():
+            model.weight.fill_(1.0)
+        prev_mean = float(ema.module.weight.mean().item())
+        for _ in range(5):
+            ema.update(model)
+            cur_mean = float(ema.module.weight.mean().item())
+            self.assertGreater(cur_mean, prev_mean)
+            self.assertLessEqual(cur_mean, 1.0)
+            prev_mean = cur_mean
+
+        opt = torch.optim.SGD(model.parameters(), lr=1.0)
+        sched = self.v4.build_warmup_cosine_scheduler(opt, total_epochs=10, warmup_epochs=5, start_factor=0.1)
+        lrs = []
+        for _ in range(10):
+            lrs.append(opt.param_groups[0]["lr"])
+            opt.step()
+            sched.step()
+        self.assertAlmostEqual(lrs[0], 0.1, places=5)
+        self.assertAlmostEqual(lrs[4], 1.0, places=5)
+        self.assertTrue(all(lrs[i] < lrs[i + 1] for i in range(4)))
+        self.assertGreater(lrs[4], lrs[-1])
+
+        s1_tf, _ = self.v4.build_transforms(288, (0.5, 0.5, 0.5), (0.5, 0.5, 0.5), gradual_aug=True)
+        tf_names = [type(t).__name__ for t in s1_tf.transforms]
+        self.assertNotIn("RandAugment", tf_names)
+        self.assertIn("RandomAffine", tf_names)
+        self.assertIn("RandomErasing", tf_names)
+
+    def test_temperature_scaling_ece_abstention_and_weights_only_checkpoint(self) -> None:
+        torch.manual_seed(0)
+        val_logits = torch.tensor([
+            [6.0, -2.0, -2.0],
+            [6.0, -2.0, -2.0],
+            [-2.0, 6.0, -2.0],
+            [-2.0, 6.0, -2.0],
+            [-2.0, -2.0, 6.0],
+            [6.0, -2.0, -2.0],
+        ], dtype=torch.float32)
+        val_truth = [0, 0, 1, 1, 2, 1]
+        test_logits_copy = val_logits.clone()
+
+        temp, nll_before, nll_after = self.v4.fit_temperature(val_logits, val_truth)
+        self.assertGreater(temp, 1.0)
+        self.assertLess(nll_after, nll_before)
+        self.assertTrue(torch.equal(val_logits, test_logits_copy))
+
+        probs = torch.tensor([
+            [0.80, 0.10, 0.10],
+            [0.55, 0.25, 0.20],
+            [0.54, 0.30, 0.16],
+            [0.10, 0.70, 0.20],
+        ], dtype=torch.float32)
+        truth = [0, 0, 2, 1]
+        classes = ["C0", "C1", "C2"]
+        ece = self.v4.compute_ece(probs, truth, n_bins=10)
+        self.assertGreaterEqual(ece, 0.0)
+        self.assertLessEqual(ece, 1.0)
+
+        abstain_mid = self.v4.evaluate_selective_abstention(probs, truth, classes, threshold=0.55)
+        self.assertEqual(abstain_mid["accepted_count"], 3)
+        self.assertEqual(abstain_mid["abstained_count"], 1)
+        self.assertAlmostEqual(abstain_mid["coverage"], 0.75, places=6)
+        self.assertAlmostEqual(abstain_mid["selective_accuracy"], 1.0, places=6)
+        self.assertIsNone(abstain_mid["per_class_abstention"]["C2"]["selective_recall"])
+
+        abstain_all = self.v4.evaluate_selective_abstention(probs, truth, classes, threshold=0.95)
+        self.assertEqual(abstain_all["accepted_count"], 0)
+        self.assertEqual(abstain_all["abstained_count"], 4)
+        self.assertEqual(abstain_all["coverage"], 0.0)
+        self.assertIsNone(abstain_all["selective_accuracy"])
+        self.assertIsNone(abstain_all["selective_balanced_accuracy"])
+        for cls_name in classes:
+            self.assertIsNone(abstain_all["per_class_abstention"][cls_name]["selective_recall"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ckpt_path = Path(tmp) / "weights.pt"
+            tiny_model = nn.Linear(4, 6)
+            bundle = self.v4.build_stage2_checkpoint_bundle(
+                state_dict=tiny_model.state_dict(),
+                arch="convnext_tiny",
+                img_size=288,
+                meta_dim=37,
+                classes=list(self.v4.CANONICAL_CLASSES),
+                calibration_temperature=temp,
+                selected_tau=0.25,
+                abstain_threshold=0.55,
+                log_prior=torch.zeros(6),
+            )
+            torch.save(bundle, ckpt_path)
+            loaded = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+            self.assertAlmostEqual(loaded["calibration_temperature"], temp, places=5)
+            self.assertEqual(loaded["selected_tau"], 0.25)
+            self.assertEqual(loaded["abstain_threshold"], 0.55)
+            self.assertEqual(len(loaded["log_prior"]), 6)
+            tiny_model.load_state_dict(loaded["state_dict"], strict=True)
+
 
 if __name__ == "__main__":
     unittest.main()
