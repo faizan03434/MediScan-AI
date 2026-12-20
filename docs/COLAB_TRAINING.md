@@ -63,17 +63,27 @@ Optional comparison run with `tf_efficientnetv2_s`:
 
 ---
 
-## Cell 3B — Train Multimodal 6-Class Skin Model (`train_skin_multimodal_colab.py`)
+## Cell 3B — Train Multimodal 6-Class Skin Model v2 (`train_skin_multimodal_colab.py`)
 
-Fuses `convnext_tiny` (`drop_path_rate=0.2`) visual embeddings with train-fitted clinical metadata (`Age`, `Sex`, `Leision_location` from `SkinDisNet_Metadata.csv`), removes sampler double-weighting, adds 15% metadata modality dropout + `weight_decay=0.05`, and evaluates with 4-view Test-Time Augmentation (orig, H-flip, V-flip, HV-flip):
+Fuses `convnext_tiny` (`drop_path_rate=0.2`) visual embeddings with train-fitted clinical metadata (`Age`, `Sex`, `Leision_location` from `SkinDisNet_Metadata.csv`), uses class-weighted **Focal Loss** (`--loss focal`, `gamma=2.0`) to boost rare/hard classes such as `Atopic Dermatitis (AD)`, removes sampler double-weighting, adds 15% metadata modality dropout + `weight_decay=0.05`, sweeps post-hoc **Logit Adjustment** (`tau ∈ [0.0, 0.25, 0.5, 0.75, 1.0]`) strictly on validation, and evaluates with **2-view H-flip TTA**:
 
 ```bash
-!PYTHONPATH=.:training python training/train_skin_multimodal_colab.py --arch convnext_tiny --img-size 288 --batch-size 32 --output models/research/skindisnet-multimodal-v1
+!PYTHONPATH=.:training python training/train_skin_multimodal_colab.py --arch convnext_tiny --loss focal --img-size 288 --batch-size 32 --output models/research/skindisnet-multimodal-v2
 ```
 
 ---
 
-## Cell 4 — Train Binary Conjunctival Anemia Model (`train_anemia_colab.py`)
+## Cell 4 — Train Binary Conjunctival Anemia Models
+
+### Option A (Recommended): Hybrid Frozen `convnext_tiny` + Conjunctival Color Classifier (`train_anemia_hybrid_colab.py`)
+
+Avoids 28M-parameter overfitting on the 243-image training split by pairing PCA-compressed frozen `convnext_tiny` embeddings with 100 explicit full-image + center-50%-crop conjunctival color descriptors (RGB, CIELAB `L*a*b*`, HSV, and `log(R/G)` erythema ratio) inside a leak-free 5-fold CV `LogisticRegression` pipeline with validation threshold tuning:
+
+```bash
+!PYTHONPATH=.:training python training/train_anemia_hybrid_colab.py --arch convnext_tiny --img-size 288 --pca-components 32 --output models/research/anemia-hybrid-v1
+```
+
+### Option B: End-to-End Fine-Tuning (`train_anemia_colab.py`)
 
 Uses **geometry-only** augmentations (`RandomResizedCrop(0.85, 1.0)`, horizontal flip, `15°` rotation — **zero** hue/saturation/color jitter so palpebral conjunctiva pallor cues are preserved).
 

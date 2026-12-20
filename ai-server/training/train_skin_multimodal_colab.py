@@ -22,6 +22,7 @@ from sklearn.impute import SimpleImputer
 from sklearn.metrics import accuracy_score, balanced_accuracy_score, classification_report, confusion_matrix
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from torch import nn
+import torch.nn.functional as F
 from torch.utils.data import DataLoader, Dataset
 from torchvision import transforms
 
@@ -273,6 +274,26 @@ class SkinMultimodalNet(nn.Module):
         return self.fusion_head(fused)
 
 
+class FocalLoss(nn.Module):
+    """Class-weighted Focal Loss with optional label smoothing for long-tail classes."""
+
+    def __init__(self, alpha: torch.Tensor | None = None, gamma: float = 2.0, label_smoothing: float = 0.05):
+        super().__init__()
+        self.register_buffer("alpha", alpha if alpha is not None else None)
+        self.gamma = gamma
+        self.label_smoothing = label_smoothing
+
+    def forward(self, logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+        ce_smooth = F.cross_entropy(logits, targets, reduction="none", label_smoothing=self.label_smoothing)
+        ce_raw = F.cross_entropy(logits, targets, reduction="none")
+        pt = torch.exp(-ce_raw)
+        focal_term = (1.0 - pt) ** self.gamma
+        loss = focal_term * ce_smooth
+        if self.alpha is not None:
+            loss = self.alpha[targets] * loss
+        return loss.mean()
+
+
 def build_transforms(img_size: int, mean: tuple[float, ...], std: tuple[float, ...]):
     eval_resize = int(round(img_size / 0.875))
     train_tf = transforms.Compose([
@@ -324,47 +345,61 @@ def run_epoch(model: SkinMultimodalNet, loader: DataLoader, criterion, optimizer
 
 
 @torch.no_grad()
-def evaluate(model: SkinMultimodalNet, loader: DataLoader, device: torch.device, autocast_fn, tta: bool = False):
+def evaluate_logits(model: SkinMultimodalNet, loader: DataLoader, device: torch.device, autocast_fn, tta: bool = False):
     model.eval()
-    truth, predicted = [], []
+    truth, logits_list = [], []
     for images, meta, labels in loader:
         images = images.to(device, non_blocking=True)
         meta = meta.to(device, non_blocking=True)
         if tta:
-            views = (
-                images,
-                images.flip(-1),
-                images.flip(-2),
-                images.flip((-2, -1)),
-            )
-            prob_sum = None
+            # 2-view H-flip TTA (original + horizontal flip)
+            views = (images, images.flip(-1))
+            logit_sum = None
             for view in views:
                 with autocast_fn():
-                    probs = model(view, meta).float().softmax(dim=1)
-                prob_sum = probs if prob_sum is None else (prob_sum + probs)
-            avg_probs = prob_sum / len(views)
-            predicted.extend(avg_probs.argmax(dim=1).cpu().tolist())
+                    logits = model(view, meta).float()
+                logit_sum = logits if logit_sum is None else (logit_sum + logits)
+            avg_logits = logit_sum / len(views)
+            logits_list.append(avg_logits.cpu())
         else:
             with autocast_fn():
-                logits = model(images, meta)
-            predicted.extend(logits.argmax(dim=1).cpu().tolist())
+                logits = model(images, meta).float()
+            logits_list.append(logits.cpu())
         truth.extend(labels.tolist())
-    return truth, predicted
+    all_logits = torch.cat(logits_list, dim=0)
+    return truth, all_logits
+
+
+def tune_logit_adjustment_tau(
+    val_truth: list[int],
+    val_logits: torch.Tensor,
+    log_prior: torch.Tensor,
+    tau_grid: tuple[float, ...] = (0.0, 0.25, 0.5, 0.75, 1.0),
+) -> tuple[float, list[dict]]:
+    sweep = []
+    best_tau = 0.0
+    best_bal_acc = -1.0
+    for tau in tau_grid:
+        adjusted = val_logits - tau * log_prior
+        preds = adjusted.argmax(dim=1).tolist()
+        bal_acc = float(balanced_accuracy_score(val_truth, preds))
+        sweep.append({"tau": tau, "val_balanced_accuracy": bal_acc})
+        if bal_acc > best_bal_acc:
+            best_bal_acc = bal_acc
+            best_tau = tau
+    return best_tau, sweep
 
 
 def print_test_summary(
+    title: str,
     classes: list[str],
     report: dict,
     cm: list[list[int]],
-    bal_acc_tta: float,
-    acc_tta: float,
-    bal_acc_single: float,
+    bal_acc: float,
+    acc: float,
 ) -> None:
     print("\n" + "=" * 82)
-    print(
-        f"HELD-OUT MULTIMODAL TEST (4-VIEW TTA) | Balanced Acc: {bal_acc_tta * 100:.2f}% | "
-        f"Ordinary Acc: {acc_tta * 100:.2f}% | Single-View Bal Acc: {bal_acc_single * 100:.2f}%"
-    )
+    print(f"{title} | Balanced Acc: {bal_acc * 100:.2f}% | Ordinary Acc: {acc * 100:.2f}%")
     print("=" * 82)
     print(f"{'Class':30} {'Precision':>10} {'Recall':>10} {'F1-Score':>10} {'Support':>9}")
     print("-" * 82)
@@ -396,6 +431,8 @@ def main() -> None:
         help="Defaults to <manifest_dir>/raw/SkinDisNet_3/SkinDisNet_Metadata.csv",
     )
     parser.add_argument("--arch", choices=SUPPORTED_ARCHS, default="convnext_tiny")
+    parser.add_argument("--loss", choices=("focal", "ce"), default="focal")
+    parser.add_argument("--focal-gamma", type=float, default=2.0)
     parser.add_argument("--img-size", type=int, default=288)
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--warmup-epochs", type=int, default=4)
@@ -478,10 +515,20 @@ def main() -> None:
 
     train_labels = [classes.index(r["label"]) for r in splits["train"]]
     counts = torch.bincount(torch.tensor(train_labels, dtype=torch.long), minlength=len(classes)).float()
+    class_priors = counts / counts.sum().clamp_min(1.0)
+    log_prior = torch.log(class_priors.clamp_min(1e-12))
     inv_freq = counts.sum() / (len(classes) * counts.clamp_min(1.0))
     sqrt_weights = torch.sqrt(inv_freq)
 
-    criterion = nn.CrossEntropyLoss(weight=sqrt_weights.to(device), label_smoothing=0.05)
+    if args.loss == "focal":
+        criterion: nn.Module = FocalLoss(
+            alpha=sqrt_weights.to(device), gamma=args.focal_gamma, label_smoothing=0.05
+        )
+        loss_desc = f"FocalLoss(sqrt_inv_freq_alpha, gamma={args.focal_gamma}, label_smoothing=0.05)"
+    else:
+        criterion = nn.CrossEntropyLoss(weight=sqrt_weights.to(device), label_smoothing=0.05)
+        loss_desc = "CrossEntropyLoss(sqrt_inv_freq_weights, label_smoothing=0.05)"
+    print(f"Loss: {loss_desc}", flush=True)
     scaler, autocast_fn = make_amp(device)
 
     backbone_params = list(model.backbone.parameters())
@@ -506,7 +553,8 @@ def main() -> None:
         warmup_opt = torch.optim.AdamW(head_params, lr=args.warmup_lr, weight_decay=args.weight_decay)
         for epoch in range(1, args.warmup_epochs + 1):
             train_loss = run_epoch(model, train_loader, criterion, warmup_opt, scaler, autocast_fn, device)
-            val_truth, val_pred = evaluate(model, val_loader, device, autocast_fn, tta=False)
+            val_truth, val_logits = evaluate_logits(model, val_loader, device, autocast_fn, tta=False)
+            val_pred = val_logits.argmax(dim=1).tolist()
             val_bal = float(balanced_accuracy_score(val_truth, val_pred))
             history.append({"stage": "warmup", "epoch": epoch, "train_loss": round(train_loss, 5), "val_balanced_accuracy": val_bal})
             if val_bal > best_val_bal_acc:
@@ -536,7 +584,8 @@ def main() -> None:
         global_epoch = args.warmup_epochs + step
         train_loss = run_epoch(model, train_loader, criterion, finetune_opt, scaler, autocast_fn, device)
         scheduler.step()
-        val_truth, val_pred = evaluate(model, val_loader, device, autocast_fn, tta=False)
+        val_truth, val_logits = evaluate_logits(model, val_loader, device, autocast_fn, tta=False)
+        val_pred = val_logits.argmax(dim=1).tolist()
         val_bal = float(balanced_accuracy_score(val_truth, val_pred))
         history.append({"stage": "finetune", "epoch": global_epoch, "train_loss": round(train_loss, 5), "val_balanced_accuracy": val_bal})
         marker = ""
@@ -555,37 +604,80 @@ def main() -> None:
             print(f"Early stopping triggered after {stale_epochs} epochs without validation improvement.", flush=True)
             break
 
-    # Final evaluation with 4-view TTA (orig, H-flip, V-flip, HV-flip averaged probabilities)
+    # Final evaluation: 2-view H-flip TTA + validation-only post-hoc Logit Adjustment
     model.load_state_dict(torch.load(checkpoint_path, map_location=device, weights_only=True))
-    val_truth, val_pred_tta = evaluate(model, val_loader, device, autocast_fn, tta=True)
-    test_truth_single, test_pred_single = evaluate(model, test_loader, device, autocast_fn, tta=False)
-    test_truth, test_pred_tta = evaluate(model, test_loader, device, autocast_fn, tta=True)
+    val_truth, val_logits_tta = evaluate_logits(model, val_loader, device, autocast_fn, tta=True)
+    test_truth_single, test_logits_single = evaluate_logits(model, test_loader, device, autocast_fn, tta=False)
+    test_truth, test_logits_tta = evaluate_logits(model, test_loader, device, autocast_fn, tta=True)
+
+    tau_grid = (0.0, 0.25, 0.5, 0.75, 1.0)
+    best_tau, tau_sweep = tune_logit_adjustment_tau(val_truth, val_logits_tta, log_prior, tau_grid=tau_grid)
+    print(
+        "Validation Logit Adjustment sweep: "
+        + ", ".join(f"tau={row['tau']:.2f}->{row['val_balanced_accuracy'] * 100:.2f}%" for row in tau_sweep)
+        + f" | selected tau={best_tau:.2f}",
+        flush=True,
+    )
 
     label_indices = list(range(len(classes)))
-    val_bal_tta = float(balanced_accuracy_score(val_truth, val_pred_tta))
-    test_bal_single = float(balanced_accuracy_score(test_truth_single, test_pred_single))
-    test_bal_tta = float(balanced_accuracy_score(test_truth, test_pred_tta))
-    test_acc_tta = float(accuracy_score(test_truth, test_pred_tta))
-    test_cm = confusion_matrix(test_truth, test_pred_tta, labels=label_indices).tolist()
-    test_report = classification_report(
-        test_truth, test_pred_tta, labels=label_indices, target_names=classes, output_dict=True, zero_division=0
-    )
-    val_cm = confusion_matrix(val_truth, val_pred_tta, labels=label_indices).tolist()
+
+    # Validation metrics (raw vs logit-adjusted 2-view TTA)
+    val_pred_raw = val_logits_tta.argmax(dim=1).tolist()
+    val_pred_adj = (val_logits_tta - best_tau * log_prior).argmax(dim=1).tolist()
+    val_bal_tta_raw = float(balanced_accuracy_score(val_truth, val_pred_raw))
+    val_bal_tta_adj = float(balanced_accuracy_score(val_truth, val_pred_adj))
+    val_cm = confusion_matrix(val_truth, val_pred_adj, labels=label_indices).tolist()
     val_report = classification_report(
-        val_truth, val_pred_tta, labels=label_indices, target_names=classes, output_dict=True, zero_division=0
+        val_truth, val_pred_adj, labels=label_indices, target_names=classes, output_dict=True, zero_division=0
     )
 
-    print_test_summary(classes, test_report, test_cm, test_bal_tta, test_acc_tta, test_bal_single)
+    # Test metrics: raw 2-view TTA
+    test_pred_single = test_logits_single.argmax(dim=1).tolist()
+    test_bal_single = float(balanced_accuracy_score(test_truth_single, test_pred_single))
 
-    per_class_summary = {
+    test_pred_raw = test_logits_tta.argmax(dim=1).tolist()
+    test_raw_bal = float(balanced_accuracy_score(test_truth, test_pred_raw))
+    test_raw_acc = float(accuracy_score(test_truth, test_pred_raw))
+    test_raw_cm = confusion_matrix(test_truth, test_pred_raw, labels=label_indices).tolist()
+    test_raw_report = classification_report(
+        test_truth, test_pred_raw, labels=label_indices, target_names=classes, output_dict=True, zero_division=0
+    )
+    test_raw_per_class = {
         cls: {
-            "precision": float(test_report[cls]["precision"]),
-            "recall": float(test_report[cls]["recall"]),
-            "f1_score": float(test_report[cls]["f1-score"]),
-            "support": int(test_report[cls]["support"]),
+            "precision": float(test_raw_report[cls]["precision"]),
+            "recall": float(test_raw_report[cls]["recall"]),
+            "f1_score": float(test_raw_report[cls]["f1-score"]),
+            "support": int(test_raw_report[cls]["support"]),
         }
         for cls in classes
     }
+
+    # Test metrics: logit-adjusted 2-view TTA (using validation-selected best_tau)
+    test_pred_adj = (test_logits_tta - best_tau * log_prior).argmax(dim=1).tolist()
+    test_adj_bal = float(balanced_accuracy_score(test_truth, test_pred_adj))
+    test_adj_acc = float(accuracy_score(test_truth, test_pred_adj))
+    test_adj_cm = confusion_matrix(test_truth, test_pred_adj, labels=label_indices).tolist()
+    test_adj_report = classification_report(
+        test_truth, test_pred_adj, labels=label_indices, target_names=classes, output_dict=True, zero_division=0
+    )
+    test_adj_per_class = {
+        cls: {
+            "precision": float(test_adj_report[cls]["precision"]),
+            "recall": float(test_adj_report[cls]["recall"]),
+            "f1_score": float(test_adj_report[cls]["f1-score"]),
+            "support": int(test_adj_report[cls]["support"]),
+        }
+        for cls in classes
+    }
+
+    print_test_summary(
+        "HELD-OUT TEST — RAW 2-VIEW H-FLIP TTA (tau=0.00)",
+        classes, test_raw_report, test_raw_cm, test_raw_bal, test_raw_acc,
+    )
+    print_test_summary(
+        f"HELD-OUT TEST — LOGIT-ADJUSTED 2-VIEW H-FLIP TTA (tau={best_tau:.2f})",
+        classes, test_adj_report, test_adj_cm, test_adj_bal, test_adj_acc,
+    )
 
     card = {
         "model": args.output.name,
@@ -604,11 +696,18 @@ def main() -> None:
         "split_identity": identity,
         "split_counts": {s: len(v) for s, v in splits.items()},
         "validation_balanced_accuracy": best_val_bal_acc,
-        "validation_tta_balanced_accuracy": val_bal_tta,
+        "validation_tta_raw_balanced_accuracy": val_bal_tta_raw,
+        "validation_tta_logit_adjusted_balanced_accuracy": val_bal_tta_adj,
         "validation_confusion_matrix": val_cm,
         "validation_report": val_report,
+        "logit_adjustment": {
+            "fitted_on_split": "val",
+            "train_class_priors": {cls: float(class_priors[i]) for i, cls in enumerate(classes)},
+            "tau_sweep": tau_sweep,
+            "selected_tau": best_tau,
+        },
         "test_evaluated": True,
-        "test_tta_views": ["orig", "hflip", "vflip", "hvflip"],
+        "test_tta_views": ["orig", "hflip"],
         "external_test": False,
         "patient_identity_verified": False,
         "clinical_ground_truth_reviewed": False,
@@ -616,12 +715,27 @@ def main() -> None:
         "commercial_release_allowed": manifest.get("commercial_release_allowed", False),
         "release_status": "research_only",
         "source_license": manifest.get("source_license", "Original CC BY-NC 4.0"),
-        "test_single_view_balanced_accuracy": test_bal_single,
-        "test_balanced_accuracy": test_bal_tta,
-        "test_ordinary_accuracy": test_acc_tta,
-        "test_per_class": per_class_summary,
-        "test_confusion_matrix": test_cm,
-        "test_report": test_report,
+        "test_single_view_raw_balanced_accuracy": test_bal_single,
+        "test_raw_metrics": {
+            "balanced_accuracy": test_raw_bal,
+            "ordinary_accuracy": test_raw_acc,
+            "per_class": test_raw_per_class,
+            "confusion_matrix": test_raw_cm,
+            "report": test_raw_report,
+        },
+        "test_logit_adjusted_metrics": {
+            "tau": best_tau,
+            "balanced_accuracy": test_adj_bal,
+            "ordinary_accuracy": test_adj_acc,
+            "per_class": test_adj_per_class,
+            "confusion_matrix": test_adj_cm,
+            "report": test_adj_report,
+        },
+        "test_balanced_accuracy": test_adj_bal,
+        "test_ordinary_accuracy": test_adj_acc,
+        "test_per_class": test_adj_per_class,
+        "test_confusion_matrix": test_adj_cm,
+        "test_report": test_adj_report,
         "training_recipe": {
             "warmup_epochs": args.warmup_epochs,
             "finetune_epochs": args.finetune_epochs,
@@ -633,7 +747,7 @@ def main() -> None:
             "drop_path_rate": args.drop_path_rate,
             "meta_dropout_prob": args.meta_dropout_prob,
             "sampler": "Standard shuffled DataLoader (no WeightedRandomSampler double-weighting)",
-            "loss": "CrossEntropyLoss(sqrt_inv_freq_weights, label_smoothing=0.05)",
+            "loss": loss_desc,
             "augmentations": "RandomResizedCrop(0.8-1.0), HFlip, VFlip, Rotation(20), ColorJitter(brightness=0.1, contrast=0.1)",
             "normalization": {"mean": list(mean), "std": list(std)},
         },
@@ -643,7 +757,7 @@ def main() -> None:
         "metadata_csv_sha256": hashlib.sha256(csv_path.read_bytes()).hexdigest(),
         "limitations": manifest.get("limitations", []) + [
             "Internal SkinDisNet multimodal test evaluation does not establish external Pakistan clinical validity.",
-            "Metadata preprocessing fitted strictly on train split; requires Age, Sex, and Leision_location inputs (or missing token fallback).",
+            "Metadata preprocessing fitted strictly on train split; logit adjustment tau tuned strictly on val split.",
             "Original SkinDisNet CC BY-NC 4.0 noncommercial restriction applies.",
             "Not approved for clinical patient diagnosis; clinical_approved remains False.",
         ],
