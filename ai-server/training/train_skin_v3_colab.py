@@ -17,11 +17,12 @@ from sklearn.impute import SimpleImputer
 from sklearn.metrics import accuracy_score, balanced_accuracy_score, classification_report, confusion_matrix
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from torch import nn
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import DataLoader, Dataset, WeightedRandomSampler
 from torchvision import transforms
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_ARCH = "vit_base_patch14_dinov2.lvd142m"
+SUPPORTED_ARCHS = ("convnext_tiny", "vit_base_patch14_dinov2.lvd142m")
+RARE_DERMNET_CLASSES = {"Atopic Dermatitis (AD)", "Seborrheic Dermatitis (SD)"}
 MISSING_TOKEN = "__missing__"
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 AGE_PATTERN = re.compile(r"^(\d+(?:\.\d+)?)\s*(month|months|mo|m|day|days|d|year|years|yr|yrs|y)?$", re.IGNORECASE)
@@ -230,6 +231,7 @@ def map_dermnet_folder_to_class(folder_name: str) -> str | None:
 def load_dermnet_train_records(
     dermnet_dir: Path,
     max_per_class: int,
+    rare_only: bool,
     seen_sha256: set[str],
     seen_pixel_sha256: set[str],
     seed: int = 42,
@@ -242,6 +244,8 @@ def load_dermnet_train_records(
     for folder in sorted(p for p in dermnet_dir.rglob("*") if p.is_dir()):
         mapped = map_dermnet_folder_to_class(folder.name)
         if not mapped:
+            continue
+        if rare_only and mapped not in RARE_DERMNET_CLASSES:
             continue
         for img_path in sorted(folder.iterdir()):
             if img_path.is_file() and img_path.suffix.lower() in IMAGE_EXTS:
@@ -283,7 +287,8 @@ def load_dermnet_train_records(
             kept_for_cls += 1
         counts_added[cls] = kept_for_cls
 
-    print(f"DermNet intake (train only): added {len(added)} images {counts_added} (skipped_dups={skipped_dups})", flush=True)
+    mode = "rare_only(AD,SD)" if rare_only else "all_6_classes"
+    print(f"DermNet intake [{mode}] (train only): added {len(added)} images {counts_added} (skipped_dups={skipped_dups})", flush=True)
     return added
 
 
@@ -308,7 +313,7 @@ class SkinMultimodalDataset(Dataset):
         return tensor, self.meta_features[index], self.has_metadata[index], self.classes.index(row["label"])
 
 
-class SkinDinoMultimodalNet(nn.Module):
+class SkinMultimodalV3Net(nn.Module):
     def __init__(
         self,
         arch: str,
@@ -316,20 +321,21 @@ class SkinDinoMultimodalNet(nn.Module):
         num_classes: int = 6,
         pretrained: bool = True,
         drop_path_rate: float = 0.2,
-        meta_dropout_prob: float = 0.15,
+        meta_dropout: float = 0.5,
     ):
         super().__init__()
-        self.backbone = timm.create_model(
-            arch,
-            pretrained=pretrained,
-            num_classes=0,
-            dynamic_img_size=True,
-            drop_path_rate=drop_path_rate,
-        )
+        backbone_kwargs: dict = {
+            "pretrained": pretrained,
+            "num_classes": 0,
+            "drop_path_rate": drop_path_rate,
+        }
+        if "vit" in arch or "dinov2" in arch:
+            backbone_kwargs["dynamic_img_size"] = True
+        self.backbone = timm.create_model(arch, **backbone_kwargs)
         visual_dim = int(self.backbone.num_features)
         self.visual_dim = visual_dim
         self.meta_dim = meta_dim
-        self.meta_dropout_prob = meta_dropout_prob
+        self.meta_dropout = meta_dropout
         self.meta_mlp = nn.Sequential(
             nn.Linear(meta_dim, 64),
             nn.LayerNorm(64),
@@ -344,38 +350,38 @@ class SkinDinoMultimodalNet(nn.Module):
 
     def forward(self, images: torch.Tensor, meta: torch.Tensor, has_metadata: torch.Tensor) -> torch.Tensor:
         image_emb = self.backbone(images)
-        meta_emb = self.meta_mlp(meta).to(dtype=image_emb.dtype)
-        mask = has_metadata.to(device=image_emb.device, dtype=image_emb.dtype).unsqueeze(1)
-        if self.training and self.meta_dropout_prob > 0.0:
-            if torch.rand((), device=images.device).item() < self.meta_dropout_prob:
-                mask = torch.zeros_like(mask)
-        meta_emb = meta_emb * mask
+        keep_mask = has_metadata.to(device=image_emb.device, dtype=image_emb.dtype)
+        if self.training and self.meta_dropout > 0.0:
+            sample_keep = (torch.rand(images.size(0), device=images.device) >= self.meta_dropout).to(dtype=image_emb.dtype)
+            keep_mask = keep_mask * sample_keep
+        keep_col = keep_mask.unsqueeze(1)
+        meta_in = meta * keep_col.to(dtype=meta.dtype)
+        meta_emb = self.meta_mlp(meta_in).to(dtype=image_emb.dtype) * keep_col
         fused = torch.cat([image_emb, meta_emb], dim=1)
         return self.fusion_head(fused)
 
 
-def unfreeze_last_blocks(backbone: nn.Module, num_blocks: int = 4) -> list[nn.Parameter]:
-    for p in backbone.parameters():
-        p.requires_grad_(False)
-    trainable_modules: list[nn.Module] = []
+def unfreeze_backbone_for_stage2(backbone: nn.Module, num_blocks: int = 4) -> list[nn.Parameter]:
     if hasattr(backbone, "blocks") and isinstance(backbone.blocks, (nn.ModuleList, nn.Sequential)):
-        for block in list(backbone.blocks)[-num_blocks:]:
-            trainable_modules.append(block)
-    else:
-        trainable_modules.append(backbone)
-    for norm_name in ("norm", "fc_norm"):
-        mod = getattr(backbone, norm_name, None)
-        if isinstance(mod, nn.Module):
-            trainable_modules.append(mod)
-    unfrozen: list[nn.Parameter] = []
-    seen: set[int] = set()
-    for mod in trainable_modules:
-        for p in mod.parameters():
-            p.requires_grad_(True)
-            if id(p) not in seen:
-                seen.add(id(p))
-                unfrozen.append(p)
-    return unfrozen
+        for p in backbone.parameters():
+            p.requires_grad_(False)
+        trainable_modules: list[nn.Module] = list(backbone.blocks)[-num_blocks:]
+        for norm_name in ("norm", "fc_norm"):
+            mod = getattr(backbone, norm_name, None)
+            if isinstance(mod, nn.Module):
+                trainable_modules.append(mod)
+        unfrozen: list[nn.Parameter] = []
+        seen: set[int] = set()
+        for mod in trainable_modules:
+            for p in mod.parameters():
+                p.requires_grad_(True)
+                if id(p) not in seen:
+                    seen.add(id(p))
+                    unfrozen.append(p)
+        return unfrozen
+    for p in backbone.parameters():
+        p.requires_grad_(True)
+    return list(backbone.parameters())
 
 
 def build_transforms(img_size: int, mean: tuple[float, ...], std: tuple[float, ...]):
@@ -416,7 +422,7 @@ def make_amp(device: torch.device):
     return scaler, legacy_autocast_ctx
 
 
-def run_epoch(model: SkinDinoMultimodalNet, loader: DataLoader, criterion, optimizer, scaler, autocast_fn, device: torch.device) -> float:
+def run_epoch(model: SkinMultimodalV3Net, loader: DataLoader, criterion, optimizer, scaler, autocast_fn, device: torch.device) -> float:
     model.train()
     total_loss, total_items = 0.0, 0
     for images, meta, has_meta, labels in loader:
@@ -437,7 +443,7 @@ def run_epoch(model: SkinDinoMultimodalNet, loader: DataLoader, criterion, optim
 
 
 @torch.no_grad()
-def evaluate_logits(model: SkinDinoMultimodalNet, loader: DataLoader, device: torch.device, autocast_fn, tta: bool = False):
+def evaluate_logits(model: SkinMultimodalV3Net, loader: DataLoader, device: torch.device, autocast_fn, tta: bool = False):
     model.eval()
     truth, logits_list = [], []
     for images, meta, has_meta, labels in loader:
@@ -507,7 +513,7 @@ def print_test_summary(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="DINOv2 + DermNet Rare-Class Augmentation + Metadata Fusion for SkinDisNet")
+    parser = argparse.ArgumentParser(description="Multimodal 6-class SkinDisNet v3 with balanced sampling and rare-only DermNet")
     parser.add_argument(
         "--manifest",
         type=Path,
@@ -515,36 +521,50 @@ def main() -> None:
     )
     parser.add_argument("--metadata-csv", type=Path, default=None)
     parser.add_argument("--dermnet-dir", type=Path, default=ROOT / "datasets/kaggle/dermnet/raw")
-    parser.add_argument("--max-external-per-class", type=int, default=250)
-    parser.add_argument("--arch", type=str, default=DEFAULT_ARCH)
-    parser.add_argument("--img-size", type=int, default=280)
+    parser.add_argument("--dermnet-rare-only", dest="dermnet_rare_only", action="store_true", default=True)
+    parser.add_argument("--all-dermnet", dest="dermnet_rare_only", action="store_false")
+    parser.add_argument("--max-external-per-class", type=int, default=80)
+    parser.add_argument("--arch", choices=SUPPORTED_ARCHS, default="convnext_tiny")
+    parser.add_argument("--img-size", type=int, default=None)
+    parser.add_argument("--balanced-sampler", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--meta-dropout", type=float, default=0.5)
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--warmup-epochs", type=int, default=4)
     parser.add_argument("--finetune-epochs", type=int, default=36)
     parser.add_argument("--unfreeze-blocks", type=int, default=4)
     parser.add_argument("--patience", type=int, default=10)
     parser.add_argument("--warmup-lr", type=float, default=1e-3)
-    parser.add_argument("--backbone-lr", type=float, default=2e-5)
+    parser.add_argument("--backbone-lr", type=float, default=None)
     parser.add_argument("--head-lr", type=float, default=3e-4)
     parser.add_argument("--weight-decay", type=float, default=0.05)
     parser.add_argument("--drop-path-rate", type=float, default=0.2)
-    parser.add_argument("--meta-dropout-prob", type=float, default=0.15)
     parser.add_argument("--num-workers", type=int, default=2)
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--output", type=Path, default=ROOT / "models/research/skindisnet-v3-dinov2")
+    parser.add_argument("--output", type=Path, default=ROOT / "models/research/skindisnet-v3-balanced")
     args = parser.parse_args()
 
-    if args.img_size % 14 != 0:
-        raise ValueError(f"--img-size must be divisible by 14 for DINOv2 patch14, got {args.img_size}")
+    is_dinov2 = "dinov2" in args.arch or "vit" in args.arch
+    img_size = args.img_size if args.img_size is not None else (280 if is_dinov2 else 288)
+    backbone_lr = args.backbone_lr if args.backbone_lr is not None else (2e-5 if is_dinov2 else 5e-5)
+
+    if "patch14" in args.arch and img_size % 14 != 0:
+        raise ValueError(f"--img-size must be divisible by 14 for {args.arch}, got {img_size}")
     if args.warmup_epochs < 0 or args.finetune_epochs < 1:
         raise ValueError("finetune-epochs must be >= 1 and warmup-epochs >= 0")
+    if not 0.0 <= args.meta_dropout <= 1.0:
+        raise ValueError("--meta-dropout must be in [0.0, 1.0]")
     if (args.output / "weights.pt").exists():
         raise ValueError(f"Output directory {args.output} already contains weights.pt; choose a new --output path")
 
     seed_everything(args.seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     gpu_name = torch.cuda.get_device_name(0) if device.type == "cuda" else "CPU"
-    print(f"Device: {device} ({gpu_name}) | Backbone: {args.arch} | img_size={args.img_size}", flush=True)
+    print(
+        f"Device: {device} ({gpu_name}) | Arch: {args.arch} | img_size={img_size} | "
+        f"balanced_sampler={args.balanced_sampler} | meta_dropout={args.meta_dropout} | "
+        f"dermnet_rare_only={args.dermnet_rare_only}",
+        flush=True,
+    )
 
     manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
     if manifest.get("clinical_ready") is not False or not manifest.get("patient_mapping_complete"):
@@ -571,7 +591,12 @@ def main() -> None:
             r["has_metadata"] = True
 
     dermnet_rows = load_dermnet_train_records(
-        args.dermnet_dir, args.max_external_per_class, seen_sha256, seen_pixel_sha256, seed=args.seed
+        args.dermnet_dir,
+        args.max_external_per_class,
+        args.dermnet_rare_only,
+        seen_sha256,
+        seen_pixel_sha256,
+        seed=args.seed,
     )
     combined_train_rows = splits["train"] + dermnet_rows
     if dermnet_rows:
@@ -586,27 +611,48 @@ def main() -> None:
         flush=True,
     )
 
-    model = SkinDinoMultimodalNet(
+    model = SkinMultimodalV3Net(
         arch=args.arch,
         meta_dim=meta_dim,
         num_classes=len(classes),
         pretrained=True,
         drop_path_rate=args.drop_path_rate,
-        meta_dropout_prob=args.meta_dropout_prob,
+        meta_dropout=args.meta_dropout,
     )
     data_cfg = timm.data.resolve_model_data_config(model.backbone)
     mean, std = tuple(data_cfg["mean"]), tuple(data_cfg["std"])
     model = model.to(device)
 
-    train_tf, eval_tf = build_transforms(args.img_size, mean, std)
+    train_tf, eval_tf = build_transforms(img_size, mean, std)
     train_ds = SkinMultimodalDataset(combined_train_rows, combined_train_meta, classes, train_tf)
     val_ds = SkinMultimodalDataset(splits["val"], encoded_meta["val"], classes, eval_tf)
     test_ds = SkinMultimodalDataset(splits["test"], encoded_meta["test"], classes, eval_tf)
 
+    train_labels = [classes.index(r["label"]) for r in combined_train_rows]
+    counts = torch.bincount(torch.tensor(train_labels, dtype=torch.long), minlength=len(classes)).float()
+    class_priors = counts / counts.sum().clamp_min(1.0)
+    log_prior = torch.log(class_priors.clamp_min(1e-12))
+    inv_freq = counts.sum() / (len(classes) * counts.clamp_min(1.0))
+
     pin = device.type == "cuda"
-    train_loader = DataLoader(
-        train_ds, batch_size=args.batch_size, shuffle=True, num_workers=args.num_workers, pin_memory=pin
-    )
+    if args.balanced_sampler:
+        sample_weights = [float(inv_freq[label]) for label in train_labels]
+        sampler = WeightedRandomSampler(sample_weights, num_samples=len(sample_weights), replacement=True)
+        train_loader = DataLoader(
+            train_ds, batch_size=args.batch_size, sampler=sampler, num_workers=args.num_workers, pin_memory=pin
+        )
+        criterion = nn.CrossEntropyLoss(label_smoothing=0.05)
+        sampling_desc = "WeightedRandomSampler(inverse_class_frequency)"
+        loss_desc = "CrossEntropyLoss(unweighted, label_smoothing=0.05)"
+    else:
+        train_loader = DataLoader(
+            train_ds, batch_size=args.batch_size, shuffle=True, num_workers=args.num_workers, pin_memory=pin
+        )
+        sqrt_weights = torch.sqrt(inv_freq)
+        criterion = nn.CrossEntropyLoss(weight=sqrt_weights.to(device), label_smoothing=0.05)
+        sampling_desc = "Standard shuffled DataLoader"
+        loss_desc = "CrossEntropyLoss(sqrt_inv_freq_weights, label_smoothing=0.05)"
+
     val_loader = DataLoader(
         val_ds, batch_size=args.batch_size, shuffle=False, num_workers=args.num_workers, pin_memory=pin
     )
@@ -614,16 +660,7 @@ def main() -> None:
         test_ds, batch_size=args.batch_size, shuffle=False, num_workers=args.num_workers, pin_memory=pin
     )
 
-    train_labels = [classes.index(r["label"]) for r in combined_train_rows]
-    counts = torch.bincount(torch.tensor(train_labels, dtype=torch.long), minlength=len(classes)).float()
-    class_priors = counts / counts.sum().clamp_min(1.0)
-    log_prior = torch.log(class_priors.clamp_min(1e-12))
-    inv_freq = counts.sum() / (len(classes) * counts.clamp_min(1.0))
-    sqrt_weights = torch.sqrt(inv_freq)
-
-    criterion = nn.CrossEntropyLoss(weight=sqrt_weights.to(device), label_smoothing=0.05)
     scaler, autocast_fn = make_amp(device)
-
     head_params = list(model.meta_mlp.parameters()) + list(model.fusion_head.parameters())
 
     args.output.mkdir(parents=True, exist_ok=True)
@@ -636,7 +673,7 @@ def main() -> None:
     best_epoch = 0
 
     if args.warmup_epochs > 0:
-        print(f"==> Stage 1: Frozen DINOv2 warmup ({args.warmup_epochs} epochs, lr={args.warmup_lr})...", flush=True)
+        print(f"==> Stage 1: Frozen backbone warmup ({args.warmup_epochs} epochs, lr={args.warmup_lr})...", flush=True)
         for p in model.backbone.parameters():
             p.requires_grad_(False)
         for p in head_params:
@@ -652,19 +689,19 @@ def main() -> None:
                 torch.save(model.state_dict(), checkpoint_path)
             print(f"[Warmup {epoch}/{args.warmup_epochs}] loss={train_loss:.4f} | val_bal_acc={val_bal * 100:.2f}%", flush=True)
 
-    unfrozen_backbone_params = unfreeze_last_blocks(model.backbone, num_blocks=args.unfreeze_blocks)
+    unfrozen_backbone_params = unfreeze_backbone_for_stage2(model.backbone, num_blocks=args.unfreeze_blocks)
     for p in head_params:
         p.requires_grad_(True)
 
     print(
-        f"==> Stage 2: Unfreeze last {args.unfreeze_blocks} DINOv2 blocks + fusion head "
-        f"(up to {args.finetune_epochs} epochs, backbone_lr={args.backbone_lr}, head_lr={args.head_lr}, "
+        f"==> Stage 2: Fine-tuning {args.arch} + fusion head "
+        f"(up to {args.finetune_epochs} epochs, backbone_lr={backbone_lr}, head_lr={args.head_lr}, "
         f"weight_decay={args.weight_decay}, patience={args.patience})...",
         flush=True,
     )
     finetune_opt = torch.optim.AdamW(
         [
-            {"params": unfrozen_backbone_params, "lr": args.backbone_lr},
+            {"params": unfrozen_backbone_params, "lr": backbone_lr},
             {"params": head_params, "lr": args.head_lr},
         ],
         weight_decay=args.weight_decay,
@@ -766,23 +803,34 @@ def main() -> None:
         "task": "skin_multimodal_v3",
         "architecture": f"{args.arch}+MetadataMLP64",
         "visual_backbone": args.arch,
-        "unfrozen_transformer_blocks": args.unfreeze_blocks,
         "visual_dim": model.visual_dim,
         "meta_dim": meta_dim,
         "metadata_columns": col_map,
-        "img_size": args.img_size,
+        "img_size": img_size,
         "classes": classes,
         "seed": args.seed,
         "device_trained_on": gpu_name,
         "epochs_completed": len(history),
         "best_epoch": best_epoch,
         "split_identity": "skindisnet_patient_disjoint_with_dermnet_train_only",
+        "dermnet_rare_only": args.dermnet_rare_only,
+        "max_external_per_class": args.max_external_per_class,
         "split_counts": {
             "train_total": len(combined_train_rows),
             "train_skindisnet": len(splits["train"]),
             "train_dermnet": len(dermnet_rows),
             "val_skindisnet": len(splits["val"]),
             "test_skindisnet": len(splits["test"]),
+        },
+        "training_recipe": {
+            "balanced_sampler": args.balanced_sampler,
+            "sampler": sampling_desc,
+            "loss": loss_desc,
+            "meta_dropout": args.meta_dropout,
+            "backbone_lr": backbone_lr,
+            "head_lr": args.head_lr,
+            "weight_decay": args.weight_decay,
+            "drop_path_rate": args.drop_path_rate,
         },
         "validation_balanced_accuracy": best_val_bal_acc,
         "validation_tta_raw_balanced_accuracy": val_bal_tta_raw,
