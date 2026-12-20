@@ -1,0 +1,100 @@
+# Google Colab T4 GPU Training Guide (SkinDisNet & CP-AnemiC)
+
+Use these copy-pasteable cells in a Google Colab notebook with **Runtime → Change runtime type → T4 GPU** selected. All resulting checkpoints remain research-only (`clinical_approved: false`) until independent external clinical validation is completed.
+
+---
+
+## Cell 1 — Clone `Waqar` & Verify T4 GPU
+
+```bash
+!git clone -b Waqar https://github.com/faizan03434/MediScan-AI.git
+%cd /content/MediScan-AI/ai-server
+!pip install -q timm openpyxl==3.1.5
+!python -c "import torch, timm; print('CUDA:', torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU', '| timm:', timm.__version__)"
+```
+
+---
+
+## Cell 2 — Acquire & Prepare Both Audited Datasets
+
+No Kaggle API key is required for these two version-pinned public mirrors; the intake scripts verify archive byte sizes, SHA-256 digests, duplicate pixels, and patient/group splits automatically.
+
+```bash
+import os
+os.environ["PYTHONPATH"] = ".:training"
+
+# 1) 6-class SkinDisNet (~213 MB) -> patient-disjoint split (1,143 train / 263 val / 227 test)
+!PYTHONPATH=.:training python training/acquire_skin_kaggle.py --parallel
+!PYTHONPATH=.:training python training/prepare_skindisnet_research.py
+
+# 2) Binary Conjunctival Anemia CP-AnemiC (~8.3 MB) -> deduplicated cleaned view (348 images)
+!PYTHONPATH=.:training python training/acquire_medical_research.py --dataset cp_anemic
+!PYTHONPATH=.:training python -m training.clean_medical_intake
+```
+
+---
+
+## Cell 3 — Train 6-Class Skin Model (`train_skin_colab.py`)
+
+Runs 2-stage CUDA AMP fine-tuning (4-epoch frozen-backbone warmup + up to 36-epoch full unfreeze with differential learning rates, `CosineAnnealingLR`, `WeightedRandomSampler`, class-weighted `CrossEntropyLoss(label_smoothing=0.05)`, and mild medically-safe augmentations).
+
+Supported `--arch` options: `convnext_tiny` (default), `tf_efficientnetv2_s`, `efficientnet_b2`.
+
+```bash
+!PYTHONPATH=.:training python training/train_skin_colab.py \
+  --arch convnext_tiny \
+  --img-size 288 \
+  --batch-size 32 \
+  --warmup-epochs 4 \
+  --finetune-epochs 36 \
+  --patience 10 \
+  --output models/research/skindisnet-convnext-tiny-v1
+```
+
+Optional comparison run with `tf_efficientnetv2_s`:
+
+```bash
+!PYTHONPATH=.:training python training/train_skin_colab.py \
+  --arch tf_efficientnetv2_s \
+  --img-size 300 \
+  --batch-size 32 \
+  --output models/research/skindisnet-effnetv2s-v1
+```
+
+---
+
+## Cell 4 — Train Binary Conjunctival Anemia Model (`train_anemia_colab.py`)
+
+Uses **geometry-only** augmentations (`RandomResizedCrop(0.85, 1.0)`, horizontal flip, `15°` rotation — **zero** hue/saturation/color jitter so palpebral conjunctiva pallor cues are preserved).
+
+Supported `--arch` options: `convnext_tiny` (default), `efficientnet_b2`, `tf_efficientnetv2_s`.
+
+```bash
+!PYTHONPATH=.:training python training/train_anemia_colab.py \
+  --arch convnext_tiny \
+  --img-size 288 \
+  --batch-size 16 \
+  --warmup-epochs 4 \
+  --finetune-epochs 36 \
+  --patience 10 \
+  --output models/research/anemia-convnext-tiny-v1
+```
+
+---
+
+## Cell 5 — Inspect & Download JSON Model Cards
+
+Each run writes `weights.pt`, `training_history.json`, and `model_card.json` (containing balanced accuracy, ordinary accuracy, per-class precision/recall/F1/support, sensitivity/specificity, and the full confusion matrix).
+
+```python
+import json
+from pathlib import Path
+
+for card_path in sorted(Path("models/research").glob("*-v1/model_card.json")):
+    card = json.loads(card_path.read_text())
+    print(f"=== {card['model']} ({card['architecture']}) ===")
+    print("  Val Balanced Acc :", f"{card['validation_balanced_accuracy'] * 100:.2f}%")
+    print("  Test Balanced Acc:", f"{card['test_balanced_accuracy'] * 100:.2f}%")
+    print("  Per-class Test   :", json.dumps(card["test_per_class"], indent=2))
+    print("  Confusion Matrix :", card["test_confusion_matrix"])
+```
