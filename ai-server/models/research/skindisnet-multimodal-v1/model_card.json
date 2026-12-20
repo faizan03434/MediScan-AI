@@ -1,0 +1,331 @@
+{
+  "model": "skindisnet-multimodal-v1",
+  "task": "skin_multimodal",
+  "architecture": "convnext_tiny+MetadataMLP64",
+  "visual_backbone": "convnext_tiny",
+  "visual_dim": 768,
+  "meta_dim": 37,
+  "metadata_columns": {
+    "age": "Age",
+    "sex": "Sex",
+    "leision_location": "Leision_location"
+  },
+  "img_size": 288,
+  "classes": [
+    "Atopic Dermatitis (AD)",
+    "Contact Dermatitis (CD)",
+    "Eczema (EC)",
+    "Scabies (SC)",
+    "Seborrheic Dermatitis (SD)",
+    "Tinea Corporis (TC)"
+  ],
+  "seed": 42,
+  "device_trained_on": "Tesla T4",
+  "epochs_completed": 21,
+  "best_epoch": 11,
+  "split_identity": "patient_group",
+  "split_counts": {
+    "train": 1143,
+    "val": 263,
+    "test": 227
+  },
+  "validation_balanced_accuracy": 0.4406832355003087,
+  "validation_tta_balanced_accuracy": 0.45041829523536836,
+  "validation_confusion_matrix": [
+    [
+      0,
+      3,
+      1,
+      3,
+      1,
+      2
+    ],
+    [
+      1,
+      42,
+      7,
+      7,
+      3,
+      17
+    ],
+    [
+      1,
+      49,
+      32,
+      4,
+      0,
+      4
+    ],
+    [
+      0,
+      4,
+      2,
+      33,
+      2,
+      0
+    ],
+    [
+      0,
+      2,
+      2,
+      0,
+      3,
+      1
+    ],
+    [
+      0,
+      12,
+      2,
+      0,
+      0,
+      23
+    ]
+  ],
+  "validation_report": {
+    "Atopic Dermatitis (AD)": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1-score": 0.0,
+      "support": 10.0
+    },
+    "Contact Dermatitis (CD)": {
+      "precision": 0.375,
+      "recall": 0.5454545454545454,
+      "f1-score": 0.4444444444444444,
+      "support": 77.0
+    },
+    "Eczema (EC)": {
+      "precision": 0.6956521739130435,
+      "recall": 0.35555555555555557,
+      "f1-score": 0.47058823529411764,
+      "support": 90.0
+    },
+    "Scabies (SC)": {
+      "precision": 0.7021276595744681,
+      "recall": 0.8048780487804879,
+      "f1-score": 0.75,
+      "support": 41.0
+    },
+    "Seborrheic Dermatitis (SD)": {
+      "precision": 0.3333333333333333,
+      "recall": 0.375,
+      "f1-score": 0.35294117647058826,
+      "support": 8.0
+    },
+    "Tinea Corporis (TC)": {
+      "precision": 0.48936170212765956,
+      "recall": 0.6216216216216216,
+      "f1-score": 0.5476190476190477,
+      "support": 37.0
+    },
+    "accuracy": 0.5057034220532319,
+    "macro avg": {
+      "precision": 0.43257914482475074,
+      "recall": 0.45041829523536836,
+      "f1-score": 0.4275988173046996,
+      "support": 263.0
+    },
+    "weighted avg": {
+      "precision": 0.5362888948293428,
+      "recall": 0.5057034220532319,
+      "f1-score": 0.4958577854462445,
+      "support": 263.0
+    }
+  },
+  "test_evaluated": true,
+  "test_tta_views": [
+    "orig",
+    "hflip",
+    "vflip",
+    "hvflip"
+  ],
+  "external_test": false,
+  "patient_identity_verified": false,
+  "clinical_ground_truth_reviewed": false,
+  "clinical_approved": false,
+  "commercial_release_allowed": false,
+  "release_status": "research_only",
+  "source_license": "Original CC BY-NC 4.0; mirror Apache declaration does not clear commercial use",
+  "test_single_view_balanced_accuracy": 0.48287145788410646,
+  "test_balanced_accuracy": 0.4621167099664443,
+  "test_ordinary_accuracy": 0.5550660792951542,
+  "test_per_class": {
+    "Atopic Dermatitis (AD)": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1_score": 0.0,
+      "support": 15
+    },
+    "Contact Dermatitis (CD)": {
+      "precision": 0.5211267605633803,
+      "recall": 0.6271186440677966,
+      "f1_score": 0.5692307692307692,
+      "support": 59
+    },
+    "Eczema (EC)": {
+      "precision": 0.5735294117647058,
+      "recall": 0.582089552238806,
+      "f1_score": 0.5777777777777777,
+      "support": 67
+    },
+    "Scabies (SC)": {
+      "precision": 0.8571428571428571,
+      "recall": 0.8333333333333334,
+      "f1_score": 0.8450704225352113,
+      "support": 36
+    },
+    "Seborrheic Dermatitis (SD)": {
+      "precision": 0.23529411764705882,
+      "recall": 0.2857142857142857,
+      "f1_score": 0.25806451612903225,
+      "support": 14
+    },
+    "Tinea Corporis (TC)": {
+      "precision": 0.4444444444444444,
+      "recall": 0.4444444444444444,
+      "f1_score": 0.4444444444444444,
+      "support": 36
+    }
+  },
+  "test_confusion_matrix": [
+    [
+      0,
+      2,
+      1,
+      1,
+      3,
+      8
+    ],
+    [
+      0,
+      37,
+      18,
+      1,
+      1,
+      2
+    ],
+    [
+      0,
+      19,
+      39,
+      2,
+      3,
+      4
+    ],
+    [
+      0,
+      4,
+      2,
+      30,
+      0,
+      0
+    ],
+    [
+      0,
+      3,
+      0,
+      1,
+      4,
+      6
+    ],
+    [
+      0,
+      6,
+      8,
+      0,
+      6,
+      16
+    ]
+  ],
+  "test_report": {
+    "Atopic Dermatitis (AD)": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1-score": 0.0,
+      "support": 15.0
+    },
+    "Contact Dermatitis (CD)": {
+      "precision": 0.5211267605633803,
+      "recall": 0.6271186440677966,
+      "f1-score": 0.5692307692307692,
+      "support": 59.0
+    },
+    "Eczema (EC)": {
+      "precision": 0.5735294117647058,
+      "recall": 0.582089552238806,
+      "f1-score": 0.5777777777777777,
+      "support": 67.0
+    },
+    "Scabies (SC)": {
+      "precision": 0.8571428571428571,
+      "recall": 0.8333333333333334,
+      "f1-score": 0.8450704225352113,
+      "support": 36.0
+    },
+    "Seborrheic Dermatitis (SD)": {
+      "precision": 0.23529411764705882,
+      "recall": 0.2857142857142857,
+      "f1-score": 0.25806451612903225,
+      "support": 14.0
+    },
+    "Tinea Corporis (TC)": {
+      "precision": 0.4444444444444444,
+      "recall": 0.4444444444444444,
+      "f1-score": 0.4444444444444444,
+      "support": 36.0
+    },
+    "accuracy": 0.5550660792951542,
+    "macro avg": {
+      "precision": 0.43858959859374114,
+      "recall": 0.4621167099664443,
+      "f1-score": 0.4490979883528725,
+      "support": 227.0
+    },
+    "weighted avg": {
+      "precision": 0.5256573126241252,
+      "recall": 0.5550660792951542,
+      "f1-score": 0.5389038102766543,
+      "support": 227.0
+    }
+  },
+  "training_recipe": {
+    "warmup_epochs": 4,
+    "finetune_epochs": 36,
+    "patience": 10,
+    "warmup_lr": 0.001,
+    "backbone_lr": 5e-05,
+    "head_lr": 0.0003,
+    "weight_decay": 0.05,
+    "drop_path_rate": 0.2,
+    "meta_dropout_prob": 0.15,
+    "sampler": "Standard shuffled DataLoader (no WeightedRandomSampler double-weighting)",
+    "loss": "CrossEntropyLoss(sqrt_inv_freq_weights, label_smoothing=0.05)",
+    "augmentations": "RandomResizedCrop(0.8-1.0), HFlip, VFlip, Rotation(20), ColorJitter(brightness=0.1, contrast=0.1)",
+    "normalization": {
+      "mean": [
+        0.485,
+        0.456,
+        0.406
+      ],
+      "std": [
+        0.229,
+        0.224,
+        0.225
+      ]
+    }
+  },
+  "checkpoint_sha256": "3d23558270b0623099300673b4082ca2744b40298f6abb44b1bb539e8bcb89f5",
+  "metadata_preprocessor_sha256": "53a1557ee0c15faaea6c5cb382da7a3fb07a8143dc8f7f8ea9d00a2fac926fde",
+  "manifest_sha256": "7dbcef0e70b70e80cd404995550595fe7f79f27f625704f2eab13643eaed898c",
+  "metadata_csv_sha256": "4243c593636c9f4f40768389f46a70fe9d87d78ce2a97c7e7e6764f9d129cafd",
+  "limitations": [
+    "Patient ID semantics must be verified against original documentation",
+    "Near-duplicate candidates require review before training",
+    "No independent Pakistan clinical validation",
+    "Source licenses still apply",
+    "Internal SkinDisNet multimodal test evaluation does not establish external Pakistan clinical validity.",
+    "Metadata preprocessing fitted strictly on train split; requires Age, Sex, and Leision_location inputs (or missing token fallback).",
+    "Original SkinDisNet CC BY-NC 4.0 noncommercial restriction applies.",
+    "Not approved for clinical patient diagnosis; clinical_approved remains False."
+  ]
+}
