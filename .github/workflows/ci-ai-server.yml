@@ -37,7 +37,7 @@ jobs:
             pytest pytest-asyncio httpx \
             pillow opencv-python-headless \
             numpy requests scipy scikit-learn \
-            openpyxl==3.1.5
+            timm openpyxl==3.1.5
 
       - name: Install PyTorch CPU (Python 3.11 compatible)
         working-directory: ai-server

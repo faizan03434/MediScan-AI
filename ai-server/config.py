@@ -14,6 +14,8 @@ class Settings(BaseSettings):
 
     # Models directory
     models_dir: str = "models"
+    skin_model_version: str = "4class"
+    skin_model_mode: str = "ensemble"
 
     # Confidence thresholds
     anemia_confidence_threshold: float = 0.5

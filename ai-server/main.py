@@ -14,7 +14,8 @@ from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.responses import JSONResponse
 
 from config import docs_enabled, get_settings, is_development, validate_runtime_settings
-from routers import screening_preview, document_ocr, model_status, capture_guidance, image_storage
+from routers import screening_preview, document_ocr, model_status, capture_guidance, image_storage, research_skin
+from services.skin_inference import SkinInferenceService
 from utils.auth_utils import verify_api_key
 
 logger = structlog.get_logger()
@@ -35,6 +36,19 @@ async def lifespan(app: FastAPI):
     import os
     os.makedirs(settings.models_dir, exist_ok=True)
     logger.info("Models directory ready", path=settings.models_dir)
+
+    skin_version = os.getenv("SKIN_MODEL_VERSION") or settings.skin_model_version
+    skin_mode = os.getenv("SKIN_MODEL_MODE") or settings.skin_model_mode
+    skin_service = SkinInferenceService(version=skin_version, mode=skin_mode)
+    skin_service.load()
+    app.state.skin_inference = skin_service
+    logger.info(
+        "Skin research triage readiness",
+        ready=skin_service.ready,
+        version=skin_service.model_version,
+        mode=skin_service.mode,
+        reason=skin_service.reason,
+    )
 
     yield  # App running
 
@@ -101,6 +115,7 @@ async def global_exception_handler(request: Request, exc: Exception):
 
 # ── Routers ─────────────────────────────────────────────────────
 app.include_router(screening_preview.router)
+app.include_router(research_skin.router)
 app.include_router(document_ocr.router)
 app.include_router(model_status.router)
 
@@ -116,6 +131,7 @@ async def root():
         # Only routes actually mounted above; legacy per-disease routers are not served.
         "endpoints": {
             "scan_preview":       "/api/v1/detect/{module}",
+            "skin_research_triage": "/api/v1/research/skin/triage",
             "scan_modules":       sorted(screening_preview.MODULES),
             "scan_result":        "Inconclusive — clinical model not validated",
             "capture_guidance":   "/api/v1/capture/{module}",
@@ -155,12 +171,14 @@ async def custom_redoc_ui():
 
 
 @app.get("/health", tags=["Info"])
-async def health(_: str = Depends(verify_api_key)):
+async def health(request: Request, _: str = Depends(verify_api_key)):
     import torch
+    skin_service = getattr(request.app.state, "skin_inference", None)
     return {
         "status": "healthy",
         "gpu_available": torch.cuda.is_available(),
         "gpu_name": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
+        "skin_triage": skin_service.readiness_status() if skin_service is not None else {"ready": False, "clinical_approved": False},
     }
 
 
