@@ -6,7 +6,7 @@ import json
 import math
 import random
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 
 import numpy as np
@@ -144,6 +144,63 @@ def parse_exclude_sources(raw: str | None) -> set[str]:
     if any(src.lower() == "skindisnet" for src in sources):
         raise ValueError("Cannot exclude 'skindisnet'; --exclude-sources applies only to external Stage 1 train sources")
     return sources
+
+
+def apply_stage1_class_cap(
+    train_rows: list[dict],
+    max_per_class: int | None,
+    seed: int = 42,
+) -> tuple[list[dict], dict[str, int]]:
+    if max_per_class is None:
+        return list(train_rows), {}
+    if max_per_class < 1:
+        raise ValueError(f"--s1-max-per-class must be >= 1, got {max_per_class}")
+
+    by_class: dict[str, list[dict]] = defaultdict(list)
+    for row in train_rows:
+        by_class[row["label"]].append(row)
+
+    rng = random.Random(seed)
+    capped: list[dict] = []
+    dropped_by_class: dict[str, int] = {}
+
+    for cls in sorted(by_class):
+        cls_rows = by_class[cls]
+        skin_rows = [r for r in cls_rows if r["source_dataset"] == "skindisnet"]
+        ext_rows = [r for r in cls_rows if r["source_dataset"] != "skindisnet"]
+        capped.extend(skin_rows)
+
+        remaining = max(0, max_per_class - len(skin_rows))
+        if remaining == 0 or not ext_rows:
+            dropped_by_class[cls] = len(ext_rows)
+            continue
+
+        by_src: dict[str, list[dict]] = defaultdict(list)
+        for r in sorted(ext_rows, key=lambda x: (x["source_dataset"], x["sha256"])):
+            by_src[r["source_dataset"]].append(r)
+        for src in sorted(by_src):
+            rng.shuffle(by_src[src])
+
+        selected_ext: list[dict] = []
+        src_keys = sorted(by_src)
+        idx_map = {src: 0 for src in src_keys}
+        while len(selected_ext) < remaining:
+            progressed = False
+            for src in src_keys:
+                if len(selected_ext) >= remaining:
+                    break
+                pos = idx_map[src]
+                if pos < len(by_src[src]):
+                    selected_ext.append(by_src[src][pos])
+                    idx_map[src] = pos + 1
+                    progressed = True
+            if not progressed:
+                break
+
+        capped.extend(selected_ext)
+        dropped_by_class[cls] = len(ext_rows) - len(selected_ext)
+
+    return capped, dropped_by_class
 
 
 def load_curated_manifest(
@@ -1055,6 +1112,7 @@ def main() -> None:
     parser.add_argument("--metadata-csv", type=Path, default=None)
     parser.add_argument("--taxonomy", choices=SUPPORTED_TAXONOMIES, default="6class")
     parser.add_argument("--exclude-sources", type=str, default=None)
+    parser.add_argument("--s1-max-per-class", type=int, default=None)
     parser.add_argument("--arch", choices=SUPPORTED_ARCHS, default="convnext_tiny")
     parser.add_argument("--img-size", type=int, default=None)
     parser.add_argument("--batch-size", type=int, default=32)
@@ -1124,6 +1182,9 @@ def main() -> None:
     )
 
     curated_splits = load_curated_manifest(args.curated_dir, taxonomy=args.taxonomy, exclude_sources=excluded_sources)
+    s1_train_rows, s1_capped_dropped = apply_stage1_class_cap(
+        curated_splits["train"], max_per_class=args.s1_max_per_class, seed=args.seed
+    )
     csv_path = args.metadata_csv or (args.skindisnet_manifest.parent / "raw/SkinDisNet_3/SkinDisNet_Metadata.csv")
     metadata_lookup, col_map = load_metadata_lookup(csv_path)
     sha_index = build_skindisnet_sha256_index(args.skindisnet_manifest, metadata_lookup)
@@ -1132,9 +1193,9 @@ def main() -> None:
     meta_dim = preprocessor_spec["meta_dim"]
     classes = list(get_taxonomy_classes(args.taxonomy))
 
-    s1_source_counts = dict(sorted(Counter(r["source_dataset"] for r in curated_splits["train"]).items()))
+    s1_source_counts = dict(sorted(Counter(r["source_dataset"] for r in s1_train_rows).items()))
     print(
-        f"Stage 1 train={len(curated_splits['train'])} {s1_source_counts} | "
+        f"Stage 1 train={len(s1_train_rows)} {s1_source_counts} (s1_max_per_class={args.s1_max_per_class}) | "
         f"Stage 2 SkinDisNet train={len(stage2_splits['train'])} | "
         f"val={len(stage2_splits['val'])} (untouched) | test={len(stage2_splits['test'])} (untouched) | "
         f"meta_dim={meta_dim}",
@@ -1157,11 +1218,11 @@ def main() -> None:
     criterion = nn.CrossEntropyLoss(label_smoothing=0.05)
     scaler, autocast_fn = make_amp(device)
 
-    s1_train_ds = SkinImageDataset(curated_splits["train"], classes, s1_train_tf)
+    s1_train_ds = SkinImageDataset(s1_train_rows, classes, s1_train_tf)
     s1_val_ds = SkinImageDataset(curated_splits["val"], classes, eval_tf)
     s1_test_ds = SkinImageDataset(curated_splits["test"], classes, eval_tf)
 
-    s1_train_labels = [classes.index(r["label"]) for r in curated_splits["train"]]
+    s1_train_labels = [classes.index(r["label"]) for r in s1_train_rows]
     s1_train_loader = make_balanced_loader(s1_train_ds, s1_train_labels, len(classes), args.batch_size, args.num_workers, pin)
     s1_val_loader = DataLoader(s1_val_ds, batch_size=args.batch_size, shuffle=False, num_workers=args.num_workers, pin_memory=pin)
     s1_test_loader = DataLoader(s1_test_ds, batch_size=args.batch_size, shuffle=False, num_workers=args.num_workers, pin_memory=pin)
@@ -1533,8 +1594,10 @@ def main() -> None:
         "metadata_columns": col_map,
         "curated_dir": str(args.curated_dir),
         "skindisnet_manifest": str(args.skindisnet_manifest),
-        "stage1_train_count": len(curated_splits["train"]),
+        "stage1_train_count": len(s1_train_rows),
         "stage1_train_sources": s1_source_counts,
+        "s1_max_per_class": args.s1_max_per_class,
+        "s1_capped_dropped_by_class": s1_capped_dropped,
         "stage2_train_count": len(stage2_splits["train"]),
         "val_count": len(stage2_splits["val"]),
         "test_count": len(stage2_splits["test"]),

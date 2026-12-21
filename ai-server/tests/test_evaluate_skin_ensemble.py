@@ -150,6 +150,63 @@ class TestEvaluateSkinEnsemble(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "log_prior"):
                 self.ens.evaluate_ensemble([m1, m_bad_prior], root / "o5")
 
+    def test_tune_class_bias_improves_val_respects_bounds_and_excludes_tau(self) -> None:
+        classes = [
+            "Dermatitis / Eczema (DE)",
+            "Scabies (SC)",
+            "Seborrheic Dermatitis (SD)",
+            "Tinea Corporis (TC)",
+        ]
+        log_prior = [-0.7, -1.6, -1.8, -1.5]
+        val_truth = [0, 0, 0, 1, 1, 2, 2, 3, 3]
+        test_truth_a = [0, 1, 2, 3, 0, 1, 2, 3, 0]
+        test_truth_b = [3, 2, 1, 0, 3, 2, 1, 0, 1]
+        val_sha = [f"v{i}" for i in range(9)]
+        test_sha = [f"t{i}" for i in range(9)]
+
+        val_logits = torch.tensor([
+            [2.4, 0.2, 0.1, 0.1],
+            [2.2, 0.1, 0.2, 0.1],
+            [2.0, 0.2, 0.2, 0.1],
+            [1.1, 0.8, 0.1, 0.1],
+            [0.2, 1.8, 0.1, 0.1],
+            [1.2, 0.1, 0.9, 0.1],
+            [0.2, 0.1, 1.9, 0.1],
+            [1.0, 0.1, 0.1, 0.8],
+            [0.2, 0.1, 0.1, 2.0],
+        ], dtype=torch.float32)
+        test_logits = val_logits.clone()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            m1 = root / "m1"
+            m2 = root / "m2"
+            m1_alt = root / "m1_alt"
+            m2_alt = root / "m2_alt"
+
+            write_logit_pair(m1, "4class", classes, "convnext_small.fb_in22k_ft_in1k_384", val_logits, val_truth, val_sha, test_logits, test_truth_a, test_sha, log_prior)
+            write_logit_pair(m2, "4class", classes, "vit_base_patch14_dinov2.lvd142m", val_logits, val_truth, val_sha, test_logits, test_truth_a, test_sha, log_prior)
+            write_logit_pair(m1_alt, "4class", classes, "convnext_small.fb_in22k_ft_in1k_384", val_logits, val_truth, val_sha, test_logits, test_truth_b, test_sha, log_prior)
+            write_logit_pair(m2_alt, "4class", classes, "vit_base_patch14_dinov2.lvd142m", val_logits, val_truth, val_sha, test_logits, test_truth_b, test_sha, log_prior)
+
+            card_tau = self.ens.evaluate_ensemble([m1, m2], root / "out_tau", tune_class_bias=False)
+            self.assertEqual(card_tau["adjustment_mode"], "scalar_tau")
+            self.assertFalse(card_tau["class_logit_bias"]["enabled"])
+
+            card_a = self.ens.evaluate_ensemble([m1, m2], root / "out_bias_a", tune_class_bias=True, bias_bound=1.5, bias_min_precision=0.25)
+            card_b = self.ens.evaluate_ensemble([m1_alt, m2_alt], root / "out_bias_b", tune_class_bias=True, bias_bound=1.5, bias_min_precision=0.25)
+
+            self.assertEqual(card_a["adjustment_mode"], "class_logit_bias")
+            self.assertEqual(card_a["logit_adjustment"]["selected_tau"], 0.0)
+            self.assertFalse(card_a["clinical_approved"])
+            bias_info = card_a["class_logit_bias"]
+            self.assertTrue(bias_info["enabled"])
+            self.assertGreater(bias_info["val_balanced_accuracy_after"], bias_info["val_balanced_accuracy_before"])
+            offsets = list(bias_info["offsets"].values())
+            self.assertTrue(all(-1.5 <= v <= 1.5 for v in offsets))
+            self.assertAlmostEqual(sum(offsets) / len(offsets), 0.0, places=5)
+            self.assertEqual(bias_info["offsets"], card_b["class_logit_bias"]["offsets"])
+
 
 if __name__ == "__main__":
     unittest.main()

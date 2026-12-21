@@ -405,6 +405,31 @@ class TestTrainSkinV4TwoStage(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Cannot exclude 'skindisnet'"):
                 self.v4.parse_exclude_sources("dermnet_ad,skindisnet")
 
+    def test_stage1_per_class_cap_preserves_skindisnet_and_leaves_holdouts_untouched(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            curated_root, _, _ = build_synthetic_fixture(Path(tmp), self.v4)
+            splits_4 = self.v4.load_curated_manifest(curated_root, taxonomy="4class")
+            val_before = list(splits_4["val"])
+            test_before = list(splits_4["test"])
+
+            capped_4, dropped_4 = self.v4.apply_stage1_class_cap(splits_4["train"], max_per_class=4, seed=42)
+            capped_4_repeat, _ = self.v4.apply_stage1_class_cap(splits_4["train"], max_per_class=4, seed=42)
+            self.assertEqual([r["sha256"] for r in capped_4], [r["sha256"] for r in capped_4_repeat])
+
+            de_rows = [r for r in capped_4 if r["label"] == "Dermatitis / Eczema (DE)"]
+            self.assertEqual(len(de_rows), 4)
+            self.assertEqual(sum(1 for r in de_rows if r["source_dataset"] == "skindisnet"), 3)
+            self.assertEqual(dropped_4["Dermatitis / Eczema (DE)"], 2)
+
+            capped_2, dropped_2 = self.v4.apply_stage1_class_cap(splits_4["train"], max_per_class=2, seed=42)
+            de_rows_2 = [r for r in capped_2 if r["label"] == "Dermatitis / Eczema (DE)"]
+            self.assertEqual(len(de_rows_2), 3)
+            self.assertTrue(all(r["source_dataset"] == "skindisnet" for r in de_rows_2))
+            self.assertEqual(dropped_2["Dermatitis / Eczema (DE)"], 3)
+
+            self.assertEqual(splits_4["val"], val_before)
+            self.assertEqual(splits_4["test"], test_before)
+
 
 if __name__ == "__main__":
     unittest.main()

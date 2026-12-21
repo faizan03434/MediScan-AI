@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn.functional as F
+from sklearn.metrics import balanced_accuracy_score, f1_score, precision_score
 
 try:
     from train_skin_v4_twostage import (
@@ -93,11 +94,105 @@ def verify_ensemble_alignment(val_items: list[dict], test_items: list[dict]) -> 
     return taxonomy, classes, torch.tensor(ref_log_prior, dtype=torch.float32)
 
 
+def _eval_bias_metrics(
+    val_logits_np: np.ndarray,
+    val_truth_np: np.ndarray,
+    bias: np.ndarray,
+    num_classes: int,
+) -> tuple[float, float, np.ndarray, np.ndarray]:
+    preds = np.argmax(val_logits_np + bias[None, :], axis=1)
+    bal_acc = float(balanced_accuracy_score(val_truth_np, preds))
+    macro_f1 = float(f1_score(val_truth_np, preds, labels=list(range(num_classes)), average="macro", zero_division=0))
+    precs = precision_score(val_truth_np, preds, labels=list(range(num_classes)), average=None, zero_division=0)
+    pred_counts = np.bincount(preds, minlength=num_classes)
+    return bal_acc, macro_f1, precs, pred_counts
+
+
+def tune_class_logit_bias(
+    val_logits: torch.Tensor,
+    val_truth: list[int],
+    num_classes: int,
+    bound: float = 1.5,
+    min_precision: float = 0.25,
+) -> tuple[torch.Tensor, dict]:
+    if bound <= 0.0:
+        raise ValueError(f"--bias-bound must be > 0, got {bound}")
+    if not 0.0 <= min_precision <= 1.0:
+        raise ValueError(f"--bias-min-precision must be in [0.0, 1.0], got {min_precision}")
+
+    logits_np = val_logits.detach().cpu().float().numpy()
+    truth_np = np.asarray(val_truth, dtype=np.int64)
+    bias = np.zeros(num_classes, dtype=np.float64)
+
+    base_bal, base_f1, base_precs, _ = _eval_bias_metrics(logits_np, truth_np, bias, num_classes)
+    class_floors = np.minimum(min_precision, base_precs)
+
+    best_bal = base_bal
+    best_f1 = base_f1
+    best_norm = 0.0
+
+    def is_feasible(precs: np.ndarray, pred_counts: np.ndarray) -> bool:
+        for c in range(num_classes):
+            if pred_counts[c] > 0 and precs[c] + 1e-12 < class_floors[c]:
+                return False
+        return True
+
+    def is_better(cand_bal: float, cand_f1: float, cand_norm: float) -> bool:
+        if cand_bal > best_bal + 1e-9:
+            return True
+        if abs(cand_bal - best_bal) <= 1e-9:
+            if cand_f1 > best_f1 + 1e-9:
+                return True
+            if abs(cand_f1 - best_f1) <= 1e-9 and cand_norm < best_norm - 1e-9:
+                return True
+        return False
+
+    coarse_grid = np.round(np.arange(-bound, bound + 1e-9, 0.25), 6)
+    for pass_idx in range(3):
+        for c in range(num_classes):
+            if pass_idx == 0:
+                candidates = coarse_grid
+            else:
+                low = max(-bound, float(bias[c]) - 0.30)
+                high = min(bound, float(bias[c]) + 0.30)
+                candidates = np.round(np.arange(low, high + 1e-9, 0.05), 6)
+            for val in candidates:
+                cand = bias.copy()
+                cand[c] = float(np.clip(val, -bound, bound))
+                cand_bal, cand_f1, cand_precs, cand_counts = _eval_bias_metrics(logits_np, truth_np, cand, num_classes)
+                if not is_feasible(cand_precs, cand_counts):
+                    continue
+                cand_norm = float(np.linalg.norm(cand))
+                if is_better(cand_bal, cand_f1, cand_norm):
+                    bias = cand
+                    best_bal = cand_bal
+                    best_f1 = cand_f1
+                    best_norm = cand_norm
+
+    centered = np.clip(bias - float(np.mean(bias)), -bound, bound)
+    cen_bal, cen_f1, cen_precs, cen_counts = _eval_bias_metrics(logits_np, truth_np, centered, num_classes)
+    if is_feasible(cen_precs, cen_counts) and cen_bal + 1e-9 >= best_bal:
+        bias = centered
+        best_bal = cen_bal
+
+    meta = {
+        "enabled": True,
+        "bound": float(bound),
+        "min_precision": float(min_precision),
+        "val_balanced_accuracy_before": float(base_bal),
+        "val_balanced_accuracy_after": float(best_bal),
+    }
+    return torch.tensor(bias, dtype=torch.float32), meta
+
+
 def evaluate_ensemble(
     model_dirs: list[Path],
     output_dir: Path,
     weights: list[float] | None = None,
     abstain_threshold: float = 0.55,
+    tune_class_bias: bool = False,
+    bias_bound: float = 1.5,
+    bias_min_precision: float = 0.25,
     force: bool = False,
 ) -> dict:
     if not 0.0 <= abstain_threshold <= 1.0:
@@ -138,10 +233,34 @@ def evaluate_ensemble(
         })
 
     tau_grid = (0.0, 0.25, 0.5, 0.75, 1.0)
-    best_tau, tau_sweep = tune_logit_adjustment_tau(val_truth, ens_val_logits, log_prior, tau_grid=tau_grid)
-
-    ens_val_logits_adj = ens_val_logits - best_tau * log_prior
-    ens_test_logits_adj = ens_test_logits - best_tau * log_prior
+    if tune_class_bias:
+        adjustment_mode = "class_logit_bias"
+        best_tau = 0.0
+        tau_sweep: list[dict] = []
+        bias_tensor, bias_meta = tune_class_logit_bias(
+            ens_val_logits,
+            val_truth,
+            num_classes=len(classes),
+            bound=bias_bound,
+            min_precision=bias_min_precision,
+        )
+        ens_val_logits_adj = ens_val_logits + bias_tensor
+        ens_test_logits_adj = ens_test_logits + bias_tensor
+        class_bias_info = {
+            **bias_meta,
+            "offsets": {cls: float(bias_tensor[i].item()) for i, cls in enumerate(classes)},
+        }
+    else:
+        adjustment_mode = "scalar_tau"
+        best_tau, tau_sweep = tune_logit_adjustment_tau(val_truth, ens_val_logits, log_prior, tau_grid=tau_grid)
+        ens_val_logits_adj = ens_val_logits - best_tau * log_prior
+        ens_test_logits_adj = ens_test_logits - best_tau * log_prior
+        class_bias_info = {
+            "enabled": False,
+            "bound": float(bias_bound),
+            "min_precision": float(bias_min_precision),
+            "offsets": {cls: 0.0 for cls in classes},
+        }
 
     ens_temp, val_nll_before, val_nll_after = fit_temperature(ens_val_logits_adj, val_truth)
     val_ece_before = compute_ece(F.softmax(ens_val_logits_adj, dim=1), val_truth, n_bins=10)
@@ -162,6 +281,7 @@ def evaluate_ensemble(
         "model_family": "skindisnet-v4-calibrated-ensemble",
         "taxonomy": taxonomy,
         "classes": classes,
+        "adjustment_mode": adjustment_mode,
         "clinical_approved": False,
         "commercial_release_allowed": False,
         "val_count": len(val_truth),
@@ -172,6 +292,7 @@ def evaluate_ensemble(
             "selected_tau": float(best_tau),
             "val_sweep": tau_sweep,
         },
+        "class_logit_bias": class_bias_info,
         "calibration": {
             "fitted_on_split": "val",
             "per_model_temperature_normalized": True,
@@ -207,6 +328,9 @@ def main() -> None:
     parser.add_argument("--model-dirs", type=Path, nargs="+", required=True)
     parser.add_argument("--weights", type=float, nargs="+", default=None)
     parser.add_argument("--abstain-threshold", type=float, default=0.55)
+    parser.add_argument("--tune-class-bias", action="store_true", default=False)
+    parser.add_argument("--bias-bound", type=float, default=1.5)
+    parser.add_argument("--bias-min-precision", type=float, default=0.25)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args()
@@ -216,16 +340,24 @@ def main() -> None:
         output_dir=args.output,
         weights=args.weights,
         abstain_threshold=args.abstain_threshold,
+        tune_class_bias=args.tune_class_bias,
+        bias_bound=args.bias_bound,
+        bias_min_precision=args.bias_min_precision,
         force=args.force,
     )
     classes = card["classes"]
     cal = card["calibration"]
     abstain = card["selective_abstention"]
     tau = card["logit_adjustment"]["selected_tau"]
+    adj_label = (
+        f"Class-Bias Tuned {card['class_logit_bias']['offsets']}"
+        if card["adjustment_mode"] == "class_logit_bias"
+        else f"Logit-Adjusted tau={tau:.2f}"
+    )
 
     print_eval_summary(f"ENSEMBLE HELD-OUT TEST ({card['taxonomy']}, Raw)", classes, card["held_out_test_reports"]["raw"])
     print_eval_summary(
-        f"ENSEMBLE HELD-OUT TEST ({card['taxonomy']}, Logit-Adjusted tau={tau:.2f})",
+        f"ENSEMBLE HELD-OUT TEST ({card['taxonomy']}, {adj_label})",
         classes,
         card["held_out_test_reports"]["logit_adjusted"],
     )
