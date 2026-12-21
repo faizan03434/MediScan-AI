@@ -22,16 +22,29 @@ from torch import nn
 from torch.utils.data import DataLoader, Dataset, WeightedRandomSampler
 from torchvision import transforms
 
+try:
+    from skin_taxonomy import (
+        CANONICAL_6CLASS,
+        SUPPORTED_TAXONOMIES,
+        get_taxonomy_classes,
+        remap_canonical_class,
+    )
+except ImportError:
+    from training.skin_taxonomy import (
+        CANONICAL_6CLASS,
+        SUPPORTED_TAXONOMIES,
+        get_taxonomy_classes,
+        remap_canonical_class,
+    )
+
 ROOT = Path(__file__).resolve().parents[1]
-SUPPORTED_ARCHS = ("convnext_tiny", "tf_efficientnetv2_s", "vit_base_patch14_dinov2.lvd142m")
-CANONICAL_CLASSES = (
-    "Atopic Dermatitis (AD)",
-    "Contact Dermatitis (CD)",
-    "Eczema (EC)",
-    "Scabies (SC)",
-    "Seborrheic Dermatitis (SD)",
-    "Tinea Corporis (TC)",
+SUPPORTED_ARCHS = (
+    "convnext_tiny",
+    "convnext_small.fb_in22k_ft_in1k_384",
+    "tf_efficientnetv2_s",
+    "vit_base_patch14_dinov2.lvd142m",
 )
+CANONICAL_CLASSES = CANONICAL_6CLASS
 MISSING_TOKEN = "__missing__"
 AGE_PATTERN = re.compile(r"^(\d+(?:\.\d+)?)\s*(month|months|mo|m|day|days|d|year|years|yr|yrs|y)?$", re.IGNORECASE)
 
@@ -124,10 +137,27 @@ def load_metadata_lookup(csv_path: Path) -> tuple[dict[str, dict], dict[str, str
     return lookup, {"age": age_col, "sex": sex_col, "leision_location": loc_col}
 
 
-def load_curated_manifest(curated_dir: Path) -> dict[str, list[dict]]:
+def parse_exclude_sources(raw: str | None) -> set[str]:
+    if not raw:
+        return set()
+    sources = {part.strip() for part in raw.split(",") if part.strip()}
+    if any(src.lower() == "skindisnet" for src in sources):
+        raise ValueError("Cannot exclude 'skindisnet'; --exclude-sources applies only to external Stage 1 train sources")
+    return sources
+
+
+def load_curated_manifest(
+    curated_dir: Path,
+    taxonomy: str = "6class",
+    exclude_sources: set[str] | None = None,
+) -> dict[str, list[dict]]:
     manifest_csv = curated_dir / "manifest.csv"
     if not manifest_csv.is_file():
         raise FileNotFoundError(f"Curated manifest.csv not found at {manifest_csv}")
+
+    excluded = {s.strip() for s in (exclude_sources or set()) if s.strip()}
+    if any(s.lower() == "skindisnet" for s in excluded):
+        raise ValueError("Cannot exclude 'skindisnet'; --exclude-sources applies only to external Stage 1 train sources")
 
     resolved_root = curated_dir.resolve()
     splits: dict[str, list[dict]] = {"train": [], "val": [], "test": []}
@@ -148,6 +178,8 @@ def load_curated_manifest(curated_dir: Path) -> dict[str, list[dict]]:
             digest = (row["sha256"] or "").strip().lower()
             if not src or not digest:
                 raise ValueError("manifest.csv row missing source_dataset or sha256")
+            if split == "train" and src in excluded:
+                continue
             img_path = (resolved_root / row["image_relpath"]).resolve()
             if not img_path.is_relative_to(resolved_root) or not img_path.is_file():
                 raise ValueError(f"Missing or unsafe curated image path: {row['image_relpath']!r}")
@@ -155,17 +187,18 @@ def load_curated_manifest(curated_dir: Path) -> dict[str, list[dict]]:
                 "abs_path": img_path,
                 "image_relpath": row["image_relpath"],
                 "split": split,
-                "label": cls,
+                "canonical_class": cls,
+                "label": remap_canonical_class(cls, taxonomy),
                 "source_dataset": src,
                 "sha256": digest,
             })
 
-    verify_curated_splits(splits)
+    verify_curated_splits(splits, taxonomy=taxonomy)
     return splits
 
 
-def verify_curated_splits(splits: dict[str, list[dict]]) -> None:
-    expected_classes = set(CANONICAL_CLASSES)
+def verify_curated_splits(splits: dict[str, list[dict]], taxonomy: str = "6class") -> None:
+    expected_classes = set(get_taxonomy_classes(taxonomy))
     for split_name in ("train", "val", "test"):
         rows = splits[split_name]
         if not rows:
@@ -231,6 +264,7 @@ def build_skindisnet_sha256_index(
 def join_skindisnet_splits(
     curated_splits: dict[str, list[dict]],
     sha_index: dict[str, dict],
+    taxonomy: str = "6class",
 ) -> dict[str, list[dict]]:
     joined: dict[str, list[dict]] = {"train": [], "val": [], "test": []}
     for split_name in ("train", "val", "test"):
@@ -247,9 +281,10 @@ def join_skindisnet_splits(
                 raise ValueError(
                     f"Split mismatch for sha256={digest}: manifest.csv={split_name!r}, research_manifest={ref['split']!r}"
                 )
-            if ref["label"] != row["label"]:
+            canonical_cls = row.get("canonical_class", row["label"])
+            if ref["label"] != canonical_cls:
                 raise ValueError(
-                    f"Label mismatch for sha256={digest}: manifest.csv={row['label']!r}, research_manifest={ref['label']!r}"
+                    f"Label mismatch for sha256={digest}: manifest.csv={canonical_cls!r}, research_manifest={ref['label']!r}"
                 )
             joined[split_name].append({
                 **row,
@@ -258,10 +293,10 @@ def join_skindisnet_splits(
                 "has_metadata": True,
             })
 
-    expected_classes = set(CANONICAL_CLASSES)
+    expected_classes = set(get_taxonomy_classes(taxonomy))
     for split_name in ("train", "val", "test"):
         if {r["label"] for r in joined[split_name]} != expected_classes:
-            raise ValueError(f"Stage 2 SkinDisNet split {split_name!r} does not cover all 6 classes")
+            raise ValueError(f"Stage 2 SkinDisNet split {split_name!r} does not cover all {len(expected_classes)} classes")
 
     patient_sets = {s: {r["patient_group"] for r in joined[s]} for s in ("train", "val", "test")}
     for a, b in (("train", "val"), ("train", "test"), ("val", "test")):
@@ -814,7 +849,7 @@ def print_eval_summary(title: str, classes: list[str], eval_data: dict) -> None:
             f"{row['f1'] * 100:9.2f}% {row['support']:9d}"
         )
     print("-" * 82)
-    print("6x6 Confusion Matrix (rows = true class, cols = predicted class):")
+    print(f"{len(classes)}x{len(classes)} Confusion Matrix (rows = true class, cols = predicted class):")
     for idx, row_vals in enumerate(eval_data["confusion_matrix"]):
         formatted = " ".join(f"{val:4d}" for val in row_vals)
         print(f"  [{idx}] {classes[idx]:28} -> {formatted}")
@@ -964,9 +999,11 @@ def build_stage2_checkpoint_bundle(
     selected_tau: float,
     abstain_threshold: float,
     log_prior: torch.Tensor,
+    taxonomy: str = "6class",
 ) -> dict:
     return {
         "state_dict": state_dict,
+        "taxonomy": str(taxonomy),
         "arch": str(arch),
         "img_size": int(img_size),
         "meta_dim": int(meta_dim),
@@ -976,6 +1013,33 @@ def build_stage2_checkpoint_bundle(
         "abstain_threshold": float(abstain_threshold),
         "log_prior": [float(x) for x in log_prior.detach().cpu().tolist()],
     }
+
+
+def save_split_logits(
+    output_path: Path,
+    split_name: str,
+    taxonomy: str,
+    classes: list[str],
+    arch: str,
+    img_size: int,
+    logits: torch.Tensor,
+    truth: list[int],
+    sha256_list: list[str],
+    log_prior: torch.Tensor,
+) -> dict:
+    payload = {
+        "split": str(split_name),
+        "taxonomy": str(taxonomy),
+        "classes": [str(c) for c in classes],
+        "arch": str(arch),
+        "img_size": int(img_size),
+        "logits": logits.detach().cpu().float(),
+        "truth": [int(y) for y in truth],
+        "sha256": [str(s) for s in sha256_list],
+        "log_prior": [float(x) for x in log_prior.detach().cpu().tolist()],
+    }
+    torch.save(payload, output_path)
+    return payload
 
 
 def main() -> None:
@@ -989,6 +1053,8 @@ def main() -> None:
         default=ROOT / "datasets/kaggle/skindisnet_3_v1/research_patient_manifest.json",
     )
     parser.add_argument("--metadata-csv", type=Path, default=None)
+    parser.add_argument("--taxonomy", choices=SUPPORTED_TAXONOMIES, default="6class")
+    parser.add_argument("--exclude-sources", type=str, default=None)
     parser.add_argument("--arch", choices=SUPPORTED_ARCHS, default="convnext_tiny")
     parser.add_argument("--img-size", type=int, default=None)
     parser.add_argument("--batch-size", type=int, default=32)
@@ -1020,9 +1086,17 @@ def main() -> None:
     args = parser.parse_args()
 
     is_dinov2 = "dinov2" in args.arch or "vit" in args.arch
-    img_size = args.img_size if args.img_size is not None else (280 if is_dinov2 else 288)
+    if args.img_size is not None:
+        img_size = args.img_size
+    elif "_384" in args.arch:
+        img_size = 384
+    elif is_dinov2:
+        img_size = 280
+    else:
+        img_size = 288
     if "patch14" in args.arch and img_size % 14 != 0:
         raise ValueError(f"--img-size must be divisible by 14 for {args.arch}, got {img_size}")
+    excluded_sources = parse_exclude_sources(args.exclude_sources)
     if args.s1_warmup_epochs < 0 or args.s1_finetune_epochs < 1 or args.s1_lr_warmup_epochs < 0:
         raise ValueError("--s1-finetune-epochs must be >= 1 and warmup epochs >= 0")
     if args.s2_warmup_epochs < 0 or args.s2_epochs < 1:
@@ -1049,14 +1123,14 @@ def main() -> None:
         flush=True,
     )
 
-    curated_splits = load_curated_manifest(args.curated_dir)
+    curated_splits = load_curated_manifest(args.curated_dir, taxonomy=args.taxonomy, exclude_sources=excluded_sources)
     csv_path = args.metadata_csv or (args.skindisnet_manifest.parent / "raw/SkinDisNet_3/SkinDisNet_Metadata.csv")
     metadata_lookup, col_map = load_metadata_lookup(csv_path)
     sha_index = build_skindisnet_sha256_index(args.skindisnet_manifest, metadata_lookup)
-    stage2_splits = join_skindisnet_splits(curated_splits, sha_index)
+    stage2_splits = join_skindisnet_splits(curated_splits, sha_index, taxonomy=args.taxonomy)
     encoded_meta, preprocessor_spec = fit_and_transform_metadata(stage2_splits)
     meta_dim = preprocessor_spec["meta_dim"]
-    classes = list(CANONICAL_CLASSES)
+    classes = list(get_taxonomy_classes(args.taxonomy))
 
     s1_source_counts = dict(sorted(Counter(r["source_dataset"] for r in curated_splits["train"]).items()))
     print(
@@ -1381,8 +1455,34 @@ def main() -> None:
         selected_tau=best_tau,
         abstain_threshold=args.abstain_threshold,
         log_prior=s2_log_prior,
+        taxonomy=args.taxonomy,
     )
     torch.save(stage2_bundle, stage2_ckpt_path)
+
+    save_split_logits(
+        output_path=args.output / "val_logits.pt",
+        split_name="val",
+        taxonomy=args.taxonomy,
+        classes=classes,
+        arch=args.arch,
+        img_size=img_size,
+        logits=s2_val_logits,
+        truth=s2_val_truth,
+        sha256_list=[r["sha256"] for r in stage2_splits["val"]],
+        log_prior=s2_log_prior,
+    )
+    save_split_logits(
+        output_path=args.output / "test_logits.pt",
+        split_name="test",
+        taxonomy=args.taxonomy,
+        classes=classes,
+        arch=args.arch,
+        img_size=img_size,
+        logits=s2_test_logits_real,
+        truth=s2_test_truth,
+        sha256_list=[r["sha256"] for r in stage2_splits["test"]],
+        log_prior=s2_log_prior,
+    )
 
     s2_val_raw_report = build_eval_report(s2_val_truth, s2_val_logits.argmax(dim=1).tolist(), classes)
     s2_val_adj_report = build_eval_report(s2_val_truth, s2_val_logits_adj.argmax(dim=1).tolist(), classes)
@@ -1414,6 +1514,8 @@ def main() -> None:
 
     model_card = {
         "model_family": "skindisnet-v4-twostage",
+        "taxonomy": args.taxonomy,
+        "excluded_sources": sorted(excluded_sources),
         "clinical_approved": False,
         "commercial_release_allowed": False,
         "arch": args.arch,
@@ -1482,6 +1584,8 @@ def main() -> None:
         "artifacts": {
             "stage1_backbone": "stage1_backbone.pt",
             "stage2_weights": "weights.pt",
+            "val_logits": "val_logits.pt",
+            "test_logits": "test_logits.pt",
             "metadata_preprocessor": "metadata_preprocessor.json",
             "training_history": "training_history.json",
             "model_card": "model_card.json",

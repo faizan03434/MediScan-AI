@@ -341,14 +341,69 @@ class TestTrainSkinV4TwoStage(unittest.TestCase):
                 selected_tau=0.25,
                 abstain_threshold=0.55,
                 log_prior=torch.zeros(6),
+                taxonomy="6class",
             )
             torch.save(bundle, ckpt_path)
             loaded = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+            self.assertEqual(loaded["taxonomy"], "6class")
             self.assertAlmostEqual(loaded["calibration_temperature"], temp, places=5)
             self.assertEqual(loaded["selected_tau"], 0.25)
             self.assertEqual(loaded["abstain_threshold"], 0.55)
             self.assertEqual(len(loaded["log_prior"]), 6)
             tiny_model.load_state_dict(loaded["state_dict"], strict=True)
+
+            logits_path = Path(tmp) / "val_logits.pt"
+            self.v4.save_split_logits(
+                output_path=logits_path,
+                split_name="val",
+                taxonomy="4class",
+                classes=["Dermatitis / Eczema (DE)", "Scabies (SC)", "Seborrheic Dermatitis (SD)", "Tinea Corporis (TC)"],
+                arch="convnext_small.fb_in22k_ft_in1k_384",
+                img_size=384,
+                logits=torch.randn(4, 4),
+                truth=[0, 1, 2, 3],
+                sha256_list=["a", "b", "c", "d"],
+                log_prior=torch.log(torch.tensor([0.4, 0.2, 0.2, 0.2])),
+            )
+            loaded_logits = torch.load(logits_path, map_location="cpu", weights_only=True)
+            self.assertEqual(loaded_logits["taxonomy"], "4class")
+            self.assertEqual(loaded_logits["arch"], "convnext_small.fb_in22k_ft_in1k_384")
+            self.assertEqual(loaded_logits["img_size"], 384)
+            self.assertEqual(len(loaded_logits["log_prior"]), 4)
+            self.assertEqual(tuple(loaded_logits["logits"].shape), (4, 4))
+
+    def test_4class_taxonomy_remapping_and_exclude_sources(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            curated_root, skin_manifest, csv_path = build_synthetic_fixture(Path(tmp), self.v4)
+
+            splits_6 = self.v4.load_curated_manifest(curated_root, taxonomy="6class")
+            splits_4 = self.v4.load_curated_manifest(curated_root, taxonomy="4class")
+            self.assertEqual(len(splits_4["train"]), len(splits_6["train"]))
+            self.assertEqual(len(splits_4["val"]), len(splits_6["val"]))
+            self.assertEqual(len(splits_4["test"]), len(splits_6["test"]))
+
+            val_4_labels = [r["label"] for r in splits_4["val"]]
+            self.assertEqual(val_4_labels.count("Dermatitis / Eczema (DE)"), 3)
+            self.assertEqual(val_4_labels.count("Scabies (SC)"), 1)
+            self.assertEqual(val_4_labels.count("Seborrheic Dermatitis (SD)"), 1)
+            self.assertEqual(val_4_labels.count("Tinea Corporis (TC)"), 1)
+
+            meta_lookup, _ = self.v4.load_metadata_lookup(csv_path)
+            sha_index = self.v4.build_skindisnet_sha256_index(skin_manifest, meta_lookup)
+            stage2_4 = self.v4.join_skindisnet_splits(splits_4, sha_index, taxonomy="4class")
+            self.assertEqual(len(stage2_4["train"]), 6)
+            self.assertEqual(len(stage2_4["val"]), 6)
+            self.assertEqual(len(stage2_4["test"]), 6)
+
+            excluded_set = self.v4.parse_exclude_sources("figshare_ringworm_scabies")
+            splits_4_excl = self.v4.load_curated_manifest(curated_root, taxonomy="4class", exclude_sources=excluded_set)
+            self.assertEqual(len(splits_4_excl["train"]), 6)
+            self.assertTrue(all(r["source_dataset"] == "skindisnet" for r in splits_4_excl["train"]))
+            self.assertEqual(len(splits_4_excl["val"]), 6)
+            self.assertEqual(len(splits_4_excl["test"]), 6)
+
+            with self.assertRaisesRegex(ValueError, "Cannot exclude 'skindisnet'"):
+                self.v4.parse_exclude_sources("dermnet_ad,skindisnet")
 
 
 if __name__ == "__main__":
