@@ -16,7 +16,10 @@ public sealed class SmtpEmailSender(IConfiguration config) : IVerificationEmailS
     public async Task SendCodeAsync(string email, string code, string purpose)
     {
         if (!IsConfigured) throw new InvalidOperationException("Email delivery is not configured. Add the SMTP app password on the server.");
-        var sender = config["Email:From"] ?? "iamfaizan884@gmail.com";
+        var configuredFrom = config["Email:From"];
+        var sender = !string.IsNullOrWhiteSpace(configuredFrom)
+            ? configuredFrom.Trim()
+            : config["Email:Smtp:Username"]!.Trim();
         using var message = new MailMessage(new MailAddress(sender, "MediScan"), new MailAddress(email))
         {
             Subject = purpose switch { "registration" => "Verify your MediScan email", "account_deletion" => "Confirm MediScan account deletion", _ => "Reset your MediScan password" },

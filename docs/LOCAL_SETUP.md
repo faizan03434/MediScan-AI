@@ -1,5 +1,45 @@
 # MediScan AI — Local Development Setup
 
+## Running in GitHub Codespaces
+
+A preconfigured Dev Container (`.devcontainer/devcontainer.json` + `.devcontainer/post-create.sh`) provisions **.NET 9 SDK**, **Python 3.11** (`ai-server/.venv` with CPU-only PyTorch), **Node.js 22**, and **Docker-in-Docker** automatically when you create a Codespace on the repository (4-core / 16 GB machine recommended).
+
+### 1. Run the AI server test suite (129+ unit tests)
+```bash
+cd ai-server
+AI_API_KEY=internal-dev-key .venv/bin/python -m unittest discover -s tests -v
+```
+
+### 2. Run the 5 PostgreSQL integration tests (and full .NET suite)
+```bash
+# Start Postgres 16 inside the Codespace via Docker-in-Docker
+docker compose -f docker-compose.dev.yml up -d postgres
+
+# Wait until healthy, then run the 5 [PostgresFact] concurrency/migration/OTP tests
+until docker exec mediscan_postgres pg_isready -U mediscan_user -d mediscan_db; do sleep 1; done
+MEDISCAN_TEST_POSTGRES="Host=127.0.0.1;Port=5432;Database=mediscan_db;Username=mediscan_user;Password=mediscan_pass" \
+  dotnet test backend/MediScan.Tests/MediScan.Tests.csproj --filter "FullyQualifiedName~PostgresIntegrationTests"
+
+# Run the complete backend test suite (SQLite + PostgreSQL)
+MEDISCAN_TEST_POSTGRES="Host=127.0.0.1;Port=5432;Database=mediscan_db;Username=mediscan_user;Password=mediscan_pass" \
+  dotnet test backend/MediScan.Tests/MediScan.Tests.csproj
+```
+
+### 3. Start services in Codespaces
+Forwarded ports: `5000` (.NET API), `8000` (AI server, internal), `5173` (Admin Web), `5432` (PostgreSQL).
+```bash
+# Terminal 1 — AI server (internal loopback)
+cd ai-server && .venv/bin/python -m uvicorn main:app --host 127.0.0.1 --port 8000
+
+# Terminal 2 — .NET 9 API
+cd backend/MediScan.API && dotnet run --urls http://0.0.0.0:5000
+
+# Terminal 3 — Admin Web dashboard
+cd apps/web-admin && npm run dev -- --host 0.0.0.0
+```
+
+---
+
 ## Prerequisites
 
 | Tool | Version | Download |
@@ -67,10 +107,11 @@ pip install -r requirements.txt
 # Copy env file
 copy .env.example .env
 
-# Start server
-uvicorn main:app --reload --port 8000
-# Runs on: http://localhost:8000
-# Docs:    http://localhost:8000/docs
+# Start server (bind to loopback)
+uvicorn main:app --reload --host 127.0.0.1 --port 8000
+# Runs on: http://127.0.0.1:8000
+# Liveness: http://127.0.0.1:8000/health/live
+# Docs:    http://127.0.0.1:8000/docs (requires AI_ENVIRONMENT=development and AI_DEBUG=true)
 ```
 
 ---

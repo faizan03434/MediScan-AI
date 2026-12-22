@@ -2,18 +2,18 @@
 
 ## Email OTP
 
-The server sends registration and password-reset codes from **iamfaizan884@gmail.com**. Your private `backend/MediScan.API/.env` is ready locally and ignored by Git. Set `Email__Smtp__Password=YOUR_16_CHARACTER_APP_PASSWORD` with spaces removed, then restart the API. Copy `.env.example` to `.env` on a new machine. The API reads it from its content root; real environment variables override it. Values are literal, matching quotes are accepted, and inline comments/interpolation are unsupported. Never put this password in a mobile EXPO_PUBLIC variable.
+The server sends registration, password-reset, and account-deletion codes from the configured **`Email:From`** address (falling back to **`Email:Smtp:Username`** when `Email:From` is omitted). Configure your private `backend/MediScan.API/.env` (ignored by Git) by copying `backend/MediScan.API/.env.example` to `.env` and setting `Email__From`, `Email__Smtp__Username`, and `Email__Smtp__Password=YOUR_16_CHARACTER_APP_PASSWORD` with spaces removed, then restart the API. The API reads `.env` from its content root; real environment variables override it. Values are literal, matching quotes are accepted, and inline comments/interpolation are unsupported. Never put this password in a mobile `EXPO_PUBLIC` variable.
 
 Alternatively configure private `backend/MediScan.API/appsettings.Local.json`, also ignored by Git. The server `.env` overrides matching JSON settings:
 
 ```json
 {
   "Email": {
-    "From": "iamfaizan884@gmail.com",
+    "From": "noreply@example.com",
     "Smtp": {
       "Host": "smtp.gmail.com",
       "Port": 587,
-      "Username": "iamfaizan884@gmail.com",
+      "Username": "noreply@example.com",
       "Password": "YOUR_APP_PASSWORD_WITHOUT_SPACES"
     }
   },
@@ -61,3 +61,49 @@ Official references:
 Account deletion now accepts a current password or a separate `account_deletion` email code and explicit `DELETE` confirmation. It disables sessions/consents immediately and queues live-data cleanup. A delivery failure leaves the account enabled. See [account deletion and readiness](ACCOUNT_DELETION_AND_READINESS.md) for receipts, recovery and backup limitations.
 
 The 19 October real SMTP reset request still returned HTTP 503, `Email delivery failed`. A cancellation deadline now bounds asynchronous delivery to 15 seconds. Credentials being present does not prove successful transport or inbox receipt. Google client IDs/live exchange remain unconfigured. Automated tests separately exercise captured mail, Identity/SQLite password handling, persistent encrypted challenge recovery, retry budgets and cross-worker single use. This development auth setup is not a HIPAA certification.
+
+---
+
+## Operational Readiness Checklist
+
+### 1. Live Email Sending (SMTP OTP)
+- [ ] Copy `backend/MediScan.API/.env.example` to `backend/MediScan.API/.env` (gitignored) or set environment variables on the host.
+- [ ] Configure `Email__Smtp__Host` (default `smtp.gmail.com`), `Email__Smtp__Port` (default `587` with STARTTLS/SSL enabled), `Email__Smtp__Username`, `Email__Smtp__Password` (16-character Gmail App Password or transactional SMTP credential), and `Email__From` (defaults to `Email__Smtp__Username` if omitted).
+- [ ] Verify outbound TCP egress to port `587` is permitted by host firewall / cloud NSG (`SmtpEmailSender` enforces a 15-second hard timeout and returns HTTP 503 if delivery stalls).
+- [ ] Persist ASP.NET Data Protection keys (`Authentication__DataProtection__KeyDirectory`, default `.auth/keys`) and OTP storage (`Authentication__Otp__DatabasePath` on single-host SQLite, or PostgreSQL central store when `Database__Provider=postgresql`). On non-Windows non-Development hosts, supply `Authentication__DataProtection__CertificatePath` (and optional `Authentication__DataProtection__CertificatePassword`).
+- [ ] Smoke test end-to-end: request registration OTP (`POST /api/v1/auth/register/request-code`), confirm inbox receipt, verify code (`POST /api/v1/auth/register/verify`), and test password reset (`POST /api/v1/auth/password/forgot`).
+
+### 2. Google Sign-In (Web, Android, iOS)
+- [ ] Create OAuth 2.0 Client IDs in Google Cloud Console:
+  - **Web application**: authorize `http://localhost:8081` (dev) and production `https://...` JavaScript origins.
+  - **iOS**: bundle ID `com.mediscan.ai`.
+  - **Android**: package name `com.mediscan.ai` + SHA-1 fingerprint of the debug/EAS/release signing keystore.
+- [ ] Configure backend audiences so `GoogleIdentityVerifier` accepts tokens before network discovery:
+  - `Authentication__Google__ClientIds__0=<WEB_CLIENT_ID>.apps.googleusercontent.com`
+  - `Authentication__Google__ClientIds__1=<IOS_CLIENT_ID>.apps.googleusercontent.com`
+- [ ] Configure mobile public client IDs in `apps/mobile/.env.local` (or EAS secrets):
+  - `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID=<WEB_CLIENT_ID>.apps.googleusercontent.com`
+  - `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID=<IOS_CLIENT_ID>.apps.googleusercontent.com`
+- [ ] Build a custom Expo development/preview binary (`npx expo run:android`, `npx expo run:ios`, or `eas build --profile development`); Expo Go does not bundle `@react-native-google-signin/google-signin`.
+- [ ] Verify both new Google sign-in and existing password-account linking (**Profile > Edit Profile > Link Google account** — automatic takeover of unlinked password accounts is blocked by design).
+
+### 3. Live PostgreSQL Integration Tests (5 `[PostgresFact]` Tests)
+The 5 concurrency, migration, and central-OTP tests in `backend/MediScan.Tests/PostgresIntegrationTests.cs` are skipped automatically unless `MEDISCAN_TEST_POSTGRES` is set:
+1. `ConcurrentRefreshClientsCanConsumeBearerOnlyOnce`
+2. `ConcurrentSelfDemotionsCannotRemoveBothAdministrators`
+3. `FreshProductionSchemaMigratesAndRoundTripsActualProviderTypes`
+4. `CentralOtpSurvivesInstancesAndSharesFailureAndResendBudgets`
+5. `ConcurrentCentralOtpClientsCannotDoubleIssueOrConsume`
+
+Checklist to execute them against a live PostgreSQL 16 instance:
+- [ ] Start an isolated non-production PostgreSQL instance, e.g. via Docker:
+  ```powershell
+  docker-compose -f docker-compose.dev.yml up -d postgres
+  ```
+- [ ] Ensure the role in `MEDISCAN_TEST_POSTGRES` connects to an existing maintenance database (such as `postgres` or `mediscan_db`) and has **`CREATEDB`** privileges (each test creates an ephemeral `mediscan_test_<guid>` database, runs EF Core migrations, and drops it with `DROP DATABASE IF EXISTS ... WITH (FORCE)` on disposal). Never point `MEDISCAN_TEST_POSTGRES` at a production database server.
+- [ ] Run the PostgreSQL integration suite (add `DOTNET_ROLL_FORWARD=Major` if only the .NET 10 runtime is installed locally):
+  ```powershell
+  $env:MEDISCAN_TEST_POSTGRES = "Host=127.0.0.1;Port=5432;Database=mediscan_db;Username=mediscan_user;Password=mediscan_pass"
+  $env:DOTNET_ROLL_FORWARD = "Major"
+  dotnet test backend/MediScan.Tests/MediScan.Tests.csproj --filter "FullyQualifiedName~PostgresIntegrationTests"
+  ```

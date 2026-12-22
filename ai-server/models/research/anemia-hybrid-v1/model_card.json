@@ -1,0 +1,167 @@
+{
+  "model": "anemia-hybrid-v1",
+  "task": "anemia_conjunctiva",
+  "architecture": "Frozen-convnext_tiny+PCA(32)+ConjunctivalColor100+LogReg",
+  "visual_backbone": "convnext_tiny",
+  "visual_dim": 768,
+  "pca_components": 32,
+  "color_dim": 100,
+  "img_size": 288,
+  "classes": [
+    "Anemic",
+    "Non-anemic"
+  ],
+  "seed": 42,
+  "device_extracted_on": "Tesla T4",
+  "split_identity": "image_level_not_patient",
+  "split_counts": {
+    "train": 243,
+    "val": 52,
+    "test": 53
+  },
+  "cv_folds": 5,
+  "selected_C": 0.001,
+  "cv_best_balanced_accuracy": 0.6257717569786536,
+  "cv_grid_results": [
+    {
+      "C": 0.001,
+      "cv_balanced_accuracy": 0.6257717569786536
+    },
+    {
+      "C": 0.005,
+      "cv_balanced_accuracy": 0.6166009852216747
+    },
+    {
+      "C": 0.01,
+      "cv_balanced_accuracy": 0.604696223316913
+    },
+    {
+      "C": 0.05,
+      "cv_balanced_accuracy": 0.5938587848932676
+    },
+    {
+      "C": 0.1,
+      "cv_balanced_accuracy": 0.6004105090311987
+    },
+    {
+      "C": 0.5,
+      "cv_balanced_accuracy": 0.5902955665024631
+    },
+    {
+      "C": 1.0,
+      "cv_balanced_accuracy": 0.5741050903119869
+    },
+    {
+      "C": 5.0,
+      "cv_balanced_accuracy": 0.57316091954023
+    },
+    {
+      "C": 10.0,
+      "cv_balanced_accuracy": 0.5588752052545156
+    }
+  ],
+  "selected_threshold": 0.44,
+  "validation_default_balanced_accuracy": 0.5378787878787878,
+  "validation_balanced_accuracy": 0.5969696969696969,
+  "validation_confusion_matrix": [
+    [
+      16,
+      6
+    ],
+    [
+      16,
+      14
+    ]
+  ],
+  "test_evaluated": true,
+  "external_test": false,
+  "patient_identity_verified": false,
+  "clinical_ground_truth_reviewed": false,
+  "clinical_approved": false,
+  "commercial_release_allowed": false,
+  "release_status": "exploratory_research_only",
+  "test_balanced_accuracy": 0.6994134897360704,
+  "test_ordinary_accuracy": 0.6792452830188679,
+  "test_sensitivity_anemic_recall": 0.8181818181818182,
+  "test_specificity": 0.5806451612903226,
+  "test_anemic_f1": 0.6792452830188679,
+  "test_macro_f1": 0.6792452830188679,
+  "test_roc_auc": 0.7565982404692082,
+  "test_per_class": {
+    "Anemic": {
+      "precision": 0.5806451612903226,
+      "recall": 0.8181818181818182,
+      "f1_score": 0.6792452830188679,
+      "support": 22
+    },
+    "Non-anemic": {
+      "precision": 0.8181818181818182,
+      "recall": 0.5806451612903226,
+      "f1_score": 0.6792452830188679,
+      "support": 31
+    }
+  },
+  "test_confusion_matrix": [
+    [
+      18,
+      4
+    ],
+    [
+      13,
+      18
+    ]
+  ],
+  "test_report": {
+    "Anemic": {
+      "precision": 0.5806451612903226,
+      "recall": 0.8181818181818182,
+      "f1-score": 0.6792452830188679,
+      "support": 22.0
+    },
+    "Non-anemic": {
+      "precision": 0.8181818181818182,
+      "recall": 0.5806451612903226,
+      "f1-score": 0.6792452830188679,
+      "support": 31.0
+    },
+    "accuracy": 0.6792452830188679,
+    "macro avg": {
+      "precision": 0.6994134897360704,
+      "recall": 0.6994134897360704,
+      "f1-score": 0.6792452830188679,
+      "support": 53.0
+    },
+    "weighted avg": {
+      "precision": 0.7195816964532729,
+      "recall": 0.6792452830188679,
+      "f1-score": 0.6792452830188679,
+      "support": 53.0
+    }
+  },
+  "test_default_threshold_metrics": {
+    "threshold": 0.5,
+    "balanced_accuracy": 0.6114369501466275,
+    "sensitivity_anemic_recall": 0.5454545454545454,
+    "specificity": 0.6774193548387096,
+    "anemic_f1": 0.5454545454545454,
+    "confusion_matrix": [
+      [
+        12,
+        10
+      ],
+      [
+        10,
+        21
+      ]
+    ]
+  },
+  "color_features_spec": "Mean, std, p25, p50, p75 of RGB, CIELAB (L*, a*, b*), HSV, and Red-Green erythema ratio log((R+1e-4)/(G+1e-4)) computed on both full 224x224 frame and center 50% crop (100 features).",
+  "checkpoint_sha256": "36968fb89cdc56db3c6cbd2b040aff6715b9aea459b0491a5e3490b798d3f153",
+  "manifest_sha256": "5a36b56f52e58eadbf12b3b89a5b1775448fc9221c051102280dfdec9050e57a",
+  "limitations": [
+    "Patient identifiers are unavailable in CP-AnemiC; split is deduplicated image-level, not patient-disjoint.",
+    "Pediatric Ghana source cohort and academic-use terms do not validate adult/Pakistan or commercial deployment.",
+    "Conjunctival color features remain sensitive to ambient lighting and camera white balance.",
+    "Not approved for clinical patient diagnosis; clinical_approved remains False."
+  ]
+}

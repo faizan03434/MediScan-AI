@@ -1,0 +1,962 @@
+{
+  "model_family": "skindisnet-v4-twostage",
+  "clinical_approved": false,
+  "commercial_release_allowed": false,
+  "arch": "convnext_tiny",
+  "img_size": 288,
+  "classes": [
+    "Atopic Dermatitis (AD)",
+    "Contact Dermatitis (CD)",
+    "Eczema (EC)",
+    "Scabies (SC)",
+    "Seborrheic Dermatitis (SD)",
+    "Tinea Corporis (TC)"
+  ],
+  "meta_dim": 37,
+  "meta_dropout": 0.5,
+  "ema_decay": 0.99,
+  "mixup_alpha": 0.0,
+  "gradual_aug": true,
+  "s1_lr_warmup_epochs": 3,
+  "s2_freeze_backbone": true,
+  "calibration_temperature": 1.5049357414245605,
+  "abstain_threshold": 0.55,
+  "metadata_columns": {
+    "age": "Age",
+    "sex": "Sex",
+    "leision_location": "Leision_location"
+  },
+  "curated_dir": "datasets/curated/mediscan_skin_6class_v2",
+  "skindisnet_manifest": "/content/MediScan-AI/ai-server/datasets/kaggle/skindisnet_3_v1/research_patient_manifest.json",
+  "stage1_train_count": 2419,
+  "stage1_train_sources": {
+    "dermnet_ad": 300,
+    "figshare_ringworm_scabies": 343,
+    "fitzpatrick17k_sd": 49,
+    "hyperai_eczema_tinea": 242,
+    "mendeley_eczema_severity": 150,
+    "mendeley_scabies_v2": 150,
+    "roboflow_tinea": 15,
+    "scin_sd": 27,
+    "skindisnet": 1143
+  },
+  "stage2_train_count": 1143,
+  "val_count": 263,
+  "test_count": 227,
+  "stage1_best_epoch": 26,
+  "stage1_best_val_balanced_accuracy": 0.424468057699765,
+  "stage2_best_epoch": 4,
+  "stage2_best_val_balanced_accuracy": 0.43674614589248734,
+  "logit_adjustment": {
+    "tau_grid": [
+      0.0,
+      0.25,
+      0.5,
+      0.75,
+      1.0
+    ],
+    "selected_tau": 0.0,
+    "val_sweep": [
+      {
+        "tau": 0.0,
+        "val_balanced_accuracy": 0.4097319563782978
+      },
+      {
+        "tau": 0.25,
+        "val_balanced_accuracy": 0.40089844754478904
+      },
+      {
+        "tau": 0.5,
+        "val_balanced_accuracy": 0.38848804854902413
+      },
+      {
+        "tau": 0.75,
+        "val_balanced_accuracy": 0.4006633732243488
+      },
+      {
+        "tau": 1.0,
+        "val_balanced_accuracy": 0.3999406993309433
+      }
+    ],
+    "stage2_train_class_priors": {
+      "Atopic Dermatitis (AD)": 0.03937007859349251,
+      "Contact Dermatitis (CD)": 0.2852143347263336,
+      "Eczema (EC)": 0.24846893548965454,
+      "Scabies (SC)": 0.21522310376167297,
+      "Seborrheic Dermatitis (SD)": 0.04636920243501663,
+      "Tinea Corporis (TC)": 0.16535432636737823
+    }
+  },
+  "calibration": {
+    "fitted_on_split": "val",
+    "calibration_temperature": 1.5049357414245605,
+    "val_nll_before": 1.366718053817749,
+    "val_nll_after": 1.2852752208709717,
+    "val_ece_before": 0.13411370418370905,
+    "val_ece_after": 0.06430872917855195,
+    "test_real_metadata_ece_before": 0.11927969471473526,
+    "test_real_metadata_ece_after": 0.08529723136960672,
+    "test_zeroed_metadata_ece_before": 0.10114244033586611,
+    "test_zeroed_metadata_ece_after": 0.07355242245522889,
+    "n_bins": 10
+  },
+  "selective_abstention": {
+    "test_real_metadata": {
+      "threshold": 0.55,
+      "total": 227,
+      "accepted_count": 89,
+      "abstained_count": 138,
+      "coverage": 0.3920704845814978,
+      "selective_accuracy": 0.8539325842696629,
+      "selective_balanced_accuracy": 0.7334656084656085,
+      "per_class_abstention": {
+        "Atopic Dermatitis (AD)": {
+          "total": 15,
+          "accepted": 1,
+          "abstained": 14,
+          "abstention_rate": 0.9333333333333333,
+          "selective_recall": 0.0
+        },
+        "Contact Dermatitis (CD)": {
+          "total": 59,
+          "accepted": 36,
+          "abstained": 23,
+          "abstention_rate": 0.3898305084745763,
+          "selective_recall": 0.8055555555555556
+        },
+        "Eczema (EC)": {
+          "total": 67,
+          "accepted": 14,
+          "abstained": 53,
+          "abstention_rate": 0.7910447761194029,
+          "selective_recall": 0.9285714285714286
+        },
+        "Scabies (SC)": {
+          "total": 36,
+          "accepted": 25,
+          "abstained": 11,
+          "abstention_rate": 0.3055555555555556,
+          "selective_recall": 1.0
+        },
+        "Seborrheic Dermatitis (SD)": {
+          "total": 14,
+          "accepted": 1,
+          "abstained": 13,
+          "abstention_rate": 0.9285714285714286,
+          "selective_recall": 1.0
+        },
+        "Tinea Corporis (TC)": {
+          "total": 36,
+          "accepted": 12,
+          "abstained": 24,
+          "abstention_rate": 0.6666666666666666,
+          "selective_recall": 0.6666666666666666
+        }
+      }
+    },
+    "test_zeroed_metadata": {
+      "threshold": 0.55,
+      "total": 227,
+      "accepted_count": 89,
+      "abstained_count": 138,
+      "coverage": 0.3920704845814978,
+      "selective_accuracy": 0.8539325842696629,
+      "selective_balanced_accuracy": 0.73993798993799,
+      "per_class_abstention": {
+        "Atopic Dermatitis (AD)": {
+          "total": 15,
+          "accepted": 1,
+          "abstained": 14,
+          "abstention_rate": 0.9333333333333333,
+          "selective_recall": 0.0
+        },
+        "Contact Dermatitis (CD)": {
+          "total": 59,
+          "accepted": 37,
+          "abstained": 22,
+          "abstention_rate": 0.3728813559322034,
+          "selective_recall": 0.7837837837837838
+        },
+        "Eczema (EC)": {
+          "total": 67,
+          "accepted": 14,
+          "abstained": 53,
+          "abstention_rate": 0.7910447761194029,
+          "selective_recall": 0.9285714285714286
+        },
+        "Scabies (SC)": {
+          "total": 36,
+          "accepted": 25,
+          "abstained": 11,
+          "abstention_rate": 0.3055555555555556,
+          "selective_recall": 1.0
+        },
+        "Seborrheic Dermatitis (SD)": {
+          "total": 14,
+          "accepted": 1,
+          "abstained": 13,
+          "abstention_rate": 0.9285714285714286,
+          "selective_recall": 1.0
+        },
+        "Tinea Corporis (TC)": {
+          "total": 36,
+          "accepted": 11,
+          "abstained": 25,
+          "abstention_rate": 0.6944444444444444,
+          "selective_recall": 0.7272727272727273
+        }
+      }
+    }
+  },
+  "validation_reports": {
+    "stage1_image_only_val": {
+      "balanced_accuracy": 0.42256751921386065,
+      "ordinary_accuracy": 0.55893536121673,
+      "per_class": {
+        "Atopic Dermatitis (AD)": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "support": 10
+        },
+        "Contact Dermatitis (CD)": {
+          "precision": 0.45714285714285713,
+          "recall": 0.6233766233766234,
+          "f1": 0.5274725274725275,
+          "support": 77
+        },
+        "Eczema (EC)": {
+          "precision": 0.6901408450704225,
+          "recall": 0.5444444444444444,
+          "f1": 0.6086956521739131,
+          "support": 90
+        },
+        "Scabies (SC)": {
+          "precision": 0.7045454545454546,
+          "recall": 0.7560975609756098,
+          "f1": 0.7294117647058823,
+          "support": 41
+        },
+        "Seborrheic Dermatitis (SD)": {
+          "precision": 0.5,
+          "recall": 0.125,
+          "f1": 0.2,
+          "support": 8
+        },
+        "Tinea Corporis (TC)": {
+          "precision": 0.45,
+          "recall": 0.4864864864864865,
+          "f1": 0.4675324675324675,
+          "support": 37
+        }
+      },
+      "confusion_matrix": [
+        [
+          0,
+          4,
+          1,
+          1,
+          0,
+          4
+        ],
+        [
+          0,
+          48,
+          10,
+          4,
+          0,
+          15
+        ],
+        [
+          0,
+          36,
+          49,
+          4,
+          0,
+          1
+        ],
+        [
+          0,
+          6,
+          3,
+          31,
+          0,
+          1
+        ],
+        [
+          0,
+          3,
+          2,
+          1,
+          1,
+          1
+        ],
+        [
+          1,
+          8,
+          6,
+          3,
+          1,
+          18
+        ]
+      ]
+    },
+    "stage2_multimodal_real_metadata_val_raw": {
+      "balanced_accuracy": 0.4097319563782978,
+      "ordinary_accuracy": 0.5361216730038023,
+      "per_class": {
+        "Atopic Dermatitis (AD)": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "support": 10
+        },
+        "Contact Dermatitis (CD)": {
+          "precision": 0.43037974683544306,
+          "recall": 0.44155844155844154,
+          "f1": 0.4358974358974359,
+          "support": 77
+        },
+        "Eczema (EC)": {
+          "precision": 0.717948717948718,
+          "recall": 0.6222222222222222,
+          "f1": 0.6666666666666666,
+          "support": 90
+        },
+        "Scabies (SC)": {
+          "precision": 0.62,
+          "recall": 0.7560975609756098,
+          "f1": 0.6813186813186813,
+          "support": 41
+        },
+        "Seborrheic Dermatitis (SD)": {
+          "precision": 0.25,
+          "recall": 0.125,
+          "f1": 0.16666666666666666,
+          "support": 8
+        },
+        "Tinea Corporis (TC)": {
+          "precision": 0.4523809523809524,
+          "recall": 0.5135135135135135,
+          "f1": 0.4810126582278481,
+          "support": 37
+        }
+      },
+      "confusion_matrix": [
+        [
+          0,
+          3,
+          2,
+          1,
+          0,
+          4
+        ],
+        [
+          4,
+          34,
+          12,
+          10,
+          1,
+          16
+        ],
+        [
+          2,
+          28,
+          56,
+          4,
+          0,
+          0
+        ],
+        [
+          1,
+          5,
+          2,
+          31,
+          1,
+          1
+        ],
+        [
+          1,
+          4,
+          0,
+          0,
+          1,
+          2
+        ],
+        [
+          2,
+          5,
+          6,
+          4,
+          1,
+          19
+        ]
+      ]
+    },
+    "stage2_multimodal_real_metadata_val_adjusted": {
+      "balanced_accuracy": 0.4097319563782978,
+      "ordinary_accuracy": 0.5361216730038023,
+      "per_class": {
+        "Atopic Dermatitis (AD)": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "support": 10
+        },
+        "Contact Dermatitis (CD)": {
+          "precision": 0.43037974683544306,
+          "recall": 0.44155844155844154,
+          "f1": 0.4358974358974359,
+          "support": 77
+        },
+        "Eczema (EC)": {
+          "precision": 0.717948717948718,
+          "recall": 0.6222222222222222,
+          "f1": 0.6666666666666666,
+          "support": 90
+        },
+        "Scabies (SC)": {
+          "precision": 0.62,
+          "recall": 0.7560975609756098,
+          "f1": 0.6813186813186813,
+          "support": 41
+        },
+        "Seborrheic Dermatitis (SD)": {
+          "precision": 0.25,
+          "recall": 0.125,
+          "f1": 0.16666666666666666,
+          "support": 8
+        },
+        "Tinea Corporis (TC)": {
+          "precision": 0.4523809523809524,
+          "recall": 0.5135135135135135,
+          "f1": 0.4810126582278481,
+          "support": 37
+        }
+      },
+      "confusion_matrix": [
+        [
+          0,
+          3,
+          2,
+          1,
+          0,
+          4
+        ],
+        [
+          4,
+          34,
+          12,
+          10,
+          1,
+          16
+        ],
+        [
+          2,
+          28,
+          56,
+          4,
+          0,
+          0
+        ],
+        [
+          1,
+          5,
+          2,
+          31,
+          1,
+          1
+        ],
+        [
+          1,
+          4,
+          0,
+          0,
+          1,
+          2
+        ],
+        [
+          2,
+          5,
+          6,
+          4,
+          1,
+          19
+        ]
+      ]
+    }
+  },
+  "held_out_test_reports": {
+    "stage1_image_only_test": {
+      "balanced_accuracy": 0.4783994675532748,
+      "ordinary_accuracy": 0.5859030837004405,
+      "per_class": {
+        "Atopic Dermatitis (AD)": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "support": 15
+        },
+        "Contact Dermatitis (CD)": {
+          "precision": 0.5128205128205128,
+          "recall": 0.6779661016949152,
+          "f1": 0.583941605839416,
+          "support": 59
+        },
+        "Eczema (EC)": {
+          "precision": 0.6027397260273972,
+          "recall": 0.6567164179104478,
+          "f1": 0.6285714285714286,
+          "support": 67
+        },
+        "Scabies (SC)": {
+          "precision": 0.90625,
+          "recall": 0.8055555555555556,
+          "f1": 0.8529411764705882,
+          "support": 36
+        },
+        "Seborrheic Dermatitis (SD)": {
+          "precision": 0.5714285714285714,
+          "recall": 0.2857142857142857,
+          "f1": 0.38095238095238093,
+          "support": 14
+        },
+        "Tinea Corporis (TC)": {
+          "precision": 0.47058823529411764,
+          "recall": 0.4444444444444444,
+          "f1": 0.45714285714285713,
+          "support": 36
+        }
+      },
+      "confusion_matrix": [
+        [
+          0,
+          8,
+          2,
+          0,
+          0,
+          5
+        ],
+        [
+          2,
+          40,
+          15,
+          0,
+          0,
+          2
+        ],
+        [
+          0,
+          18,
+          44,
+          1,
+          2,
+          2
+        ],
+        [
+          0,
+          2,
+          4,
+          29,
+          0,
+          1
+        ],
+        [
+          0,
+          1,
+          0,
+          1,
+          4,
+          8
+        ],
+        [
+          1,
+          9,
+          8,
+          1,
+          1,
+          16
+        ]
+      ]
+    },
+    "stage2_multimodal_real_metadata_test": {
+      "raw": {
+        "balanced_accuracy": 0.4795685280886394,
+        "ordinary_accuracy": 0.5770925110132159,
+        "per_class": {
+          "Atopic Dermatitis (AD)": {
+            "precision": 0.125,
+            "recall": 0.06666666666666667,
+            "f1": 0.08695652173913043,
+            "support": 15
+          },
+          "Contact Dermatitis (CD)": {
+            "precision": 0.5064935064935064,
+            "recall": 0.6610169491525424,
+            "f1": 0.5735294117647058,
+            "support": 59
+          },
+          "Eczema (EC)": {
+            "precision": 0.6231884057971014,
+            "recall": 0.6417910447761194,
+            "f1": 0.6323529411764706,
+            "support": 67
+          },
+          "Scabies (SC)": {
+            "precision": 0.90625,
+            "recall": 0.8055555555555556,
+            "f1": 0.8529411764705882,
+            "support": 36
+          },
+          "Seborrheic Dermatitis (SD)": {
+            "precision": 0.6666666666666666,
+            "recall": 0.2857142857142857,
+            "f1": 0.4,
+            "support": 14
+          },
+          "Tinea Corporis (TC)": {
+            "precision": 0.42857142857142855,
+            "recall": 0.4166666666666667,
+            "f1": 0.4225352112676056,
+            "support": 36
+          }
+        },
+        "confusion_matrix": [
+          [
+            1,
+            7,
+            1,
+            0,
+            1,
+            5
+          ],
+          [
+            3,
+            39,
+            15,
+            0,
+            0,
+            2
+          ],
+          [
+            2,
+            17,
+            43,
+            2,
+            1,
+            2
+          ],
+          [
+            0,
+            3,
+            3,
+            29,
+            0,
+            1
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            4,
+            10
+          ],
+          [
+            2,
+            11,
+            7,
+            1,
+            0,
+            15
+          ]
+        ]
+      },
+      "logit_adjusted": {
+        "balanced_accuracy": 0.4795685280886394,
+        "ordinary_accuracy": 0.5770925110132159,
+        "per_class": {
+          "Atopic Dermatitis (AD)": {
+            "precision": 0.125,
+            "recall": 0.06666666666666667,
+            "f1": 0.08695652173913043,
+            "support": 15
+          },
+          "Contact Dermatitis (CD)": {
+            "precision": 0.5064935064935064,
+            "recall": 0.6610169491525424,
+            "f1": 0.5735294117647058,
+            "support": 59
+          },
+          "Eczema (EC)": {
+            "precision": 0.6231884057971014,
+            "recall": 0.6417910447761194,
+            "f1": 0.6323529411764706,
+            "support": 67
+          },
+          "Scabies (SC)": {
+            "precision": 0.90625,
+            "recall": 0.8055555555555556,
+            "f1": 0.8529411764705882,
+            "support": 36
+          },
+          "Seborrheic Dermatitis (SD)": {
+            "precision": 0.6666666666666666,
+            "recall": 0.2857142857142857,
+            "f1": 0.4,
+            "support": 14
+          },
+          "Tinea Corporis (TC)": {
+            "precision": 0.42857142857142855,
+            "recall": 0.4166666666666667,
+            "f1": 0.4225352112676056,
+            "support": 36
+          }
+        },
+        "confusion_matrix": [
+          [
+            1,
+            7,
+            1,
+            0,
+            1,
+            5
+          ],
+          [
+            3,
+            39,
+            15,
+            0,
+            0,
+            2
+          ],
+          [
+            2,
+            17,
+            43,
+            2,
+            1,
+            2
+          ],
+          [
+            0,
+            3,
+            3,
+            29,
+            0,
+            1
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            4,
+            10
+          ],
+          [
+            2,
+            11,
+            7,
+            1,
+            0,
+            15
+          ]
+        ]
+      }
+    },
+    "stage2_multimodal_zeroed_metadata_test": {
+      "raw": {
+        "balanced_accuracy": 0.4817105955292143,
+        "ordinary_accuracy": 0.5770925110132159,
+        "per_class": {
+          "Atopic Dermatitis (AD)": {
+            "precision": 0.14285714285714285,
+            "recall": 0.06666666666666667,
+            "f1": 0.09090909090909091,
+            "support": 15
+          },
+          "Contact Dermatitis (CD)": {
+            "precision": 0.52,
+            "recall": 0.6610169491525424,
+            "f1": 0.582089552238806,
+            "support": 59
+          },
+          "Eczema (EC)": {
+            "precision": 0.6268656716417911,
+            "recall": 0.6268656716417911,
+            "f1": 0.6268656716417911,
+            "support": 67
+          },
+          "Scabies (SC)": {
+            "precision": 0.8529411764705882,
+            "recall": 0.8055555555555556,
+            "f1": 0.8285714285714286,
+            "support": 36
+          },
+          "Seborrheic Dermatitis (SD)": {
+            "precision": 0.5,
+            "recall": 0.2857142857142857,
+            "f1": 0.36363636363636365,
+            "support": 14
+          },
+          "Tinea Corporis (TC)": {
+            "precision": 0.4444444444444444,
+            "recall": 0.4444444444444444,
+            "f1": 0.4444444444444444,
+            "support": 36
+          }
+        },
+        "confusion_matrix": [
+          [
+            1,
+            6,
+            1,
+            0,
+            1,
+            6
+          ],
+          [
+            3,
+            39,
+            14,
+            1,
+            0,
+            2
+          ],
+          [
+            2,
+            17,
+            42,
+            3,
+            2,
+            1
+          ],
+          [
+            0,
+            3,
+            3,
+            29,
+            0,
+            1
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            4,
+            10
+          ],
+          [
+            1,
+            10,
+            7,
+            1,
+            1,
+            16
+          ]
+        ]
+      },
+      "logit_adjusted": {
+        "balanced_accuracy": 0.4817105955292143,
+        "ordinary_accuracy": 0.5770925110132159,
+        "per_class": {
+          "Atopic Dermatitis (AD)": {
+            "precision": 0.14285714285714285,
+            "recall": 0.06666666666666667,
+            "f1": 0.09090909090909091,
+            "support": 15
+          },
+          "Contact Dermatitis (CD)": {
+            "precision": 0.52,
+            "recall": 0.6610169491525424,
+            "f1": 0.582089552238806,
+            "support": 59
+          },
+          "Eczema (EC)": {
+            "precision": 0.6268656716417911,
+            "recall": 0.6268656716417911,
+            "f1": 0.6268656716417911,
+            "support": 67
+          },
+          "Scabies (SC)": {
+            "precision": 0.8529411764705882,
+            "recall": 0.8055555555555556,
+            "f1": 0.8285714285714286,
+            "support": 36
+          },
+          "Seborrheic Dermatitis (SD)": {
+            "precision": 0.5,
+            "recall": 0.2857142857142857,
+            "f1": 0.36363636363636365,
+            "support": 14
+          },
+          "Tinea Corporis (TC)": {
+            "precision": 0.4444444444444444,
+            "recall": 0.4444444444444444,
+            "f1": 0.4444444444444444,
+            "support": 36
+          }
+        },
+        "confusion_matrix": [
+          [
+            1,
+            6,
+            1,
+            0,
+            1,
+            6
+          ],
+          [
+            3,
+            39,
+            14,
+            1,
+            0,
+            2
+          ],
+          [
+            2,
+            17,
+            42,
+            3,
+            2,
+            1
+          ],
+          [
+            0,
+            3,
+            3,
+            29,
+            0,
+            1
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            4,
+            10
+          ],
+          [
+            1,
+            10,
+            7,
+            1,
+            1,
+            16
+          ]
+        ]
+      }
+    }
+  },
+  "artifacts": {
+    "stage1_backbone": "stage1_backbone.pt",
+    "stage2_weights": "weights.pt",
+    "metadata_preprocessor": "metadata_preprocessor.json",
+    "training_history": "training_history.json",
+    "model_card": "model_card.json"
+  }
+}

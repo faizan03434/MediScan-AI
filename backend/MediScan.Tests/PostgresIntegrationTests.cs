@@ -129,7 +129,7 @@ public class PostgresIntegrationTests
         await using var fixture = new Database(); await fixture.Initialize();
         await using var db = fixture.Context();
         Assert.False((await db.Database.GetPendingMigrationsAsync()).Any());
-        var owner = new ApplicationUser { Id = Guid.NewGuid().ToString(), FullName = "Synthetic", IsActive = true };
+        var owner = new ApplicationUser { Id = Guid.NewGuid().ToString(), FullName = "Synthetic", DateOfBirth = new DateTime(1990, 5, 15), IsActive = true };
         db.Users.Add(owner); await db.SaveChangesAsync();
         var scan = new ScanRecord { UserId = owner.Id, ScanType = ScanType.Retina, CreatedAt = DateTime.UtcNow };
         db.ScanRecords.Add(scan); db.AccountDeletionJobs.Add(new AccountDeletionJob { UserId = owner.Id, ReceiptHash = new string('A', 64),

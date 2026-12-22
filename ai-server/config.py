@@ -7,10 +7,15 @@ class Settings(BaseSettings):
     app_name: str = "MediScan AI Server"
     app_version: str = "1.0.0"
     debug: bool = False
-    api_key: str = "internal-dev-key"  # Override in production via env var
+    # AI_ENVIRONMENT: "development" (default for local runs/tests) or anything else,
+    # e.g. "production". Outside development the API key must be a generated secret.
+    environment: str = "development"
+    api_key: str = "internal-dev-key"  # DEV-ONLY default; override via AI_API_KEY
 
     # Models directory
     models_dir: str = "models"
+    skin_model_version: str = "4class"
+    skin_model_mode: str = "ensemble"
 
     # Confidence thresholds
     anemia_confidence_threshold: float = 0.5
@@ -30,6 +35,35 @@ class Settings(BaseSettings):
     class Config:
         env_file = ".env"
         env_prefix = "AI_"
+
+
+MIN_PRODUCTION_KEY_LENGTH = 32
+
+
+def is_development(settings: Settings) -> bool:
+    return settings.environment.strip().lower() == "development"
+
+
+def docs_enabled(settings: Settings) -> bool:
+    """Serve /docs, /redoc and /openapi.json only in development with AI_DEBUG=true."""
+    return is_development(settings) and settings.debug
+
+
+def validate_runtime_settings(settings: Settings) -> None:
+    """Refuse to start outside development with a weak or well-known key.
+
+    Mirrors the .NET ProductionConfiguration rule for AiServer:ApiKey so both
+    sides of the internal call reject the same development defaults.
+    """
+    if is_development(settings):
+        return
+    key = settings.api_key
+    if len(key) < MIN_PRODUCTION_KEY_LENGTH or "internal-dev" in key.lower():
+        raise RuntimeError(
+            f"AI_ENVIRONMENT={settings.environment!r} requires AI_API_KEY to be a separately "
+            f"generated secret of at least {MIN_PRODUCTION_KEY_LENGTH} characters "
+            "(not the internal-dev default). Set AI_ENVIRONMENT=development for local use."
+        )
 
 
 @lru_cache

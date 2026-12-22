@@ -1,4 +1,6 @@
-param([string]$LanAddress)
+# AI port defaults to 8000 to match appsettings.json, docker-compose.yml and the README.
+# Pass -AiPort 8001 if another AI server (for example the Docker one) already owns 8000.
+param([string]$LanAddress, [int]$AiPort = 8000)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path $PSScriptRoot -Parent
 $previewDir = Join-Path $projectRoot '.preview'
@@ -21,12 +23,16 @@ $expoCli = Join-Path $mobileDir 'node_modules/expo/bin/cli'
 if (-not (Test-Path (Join-Path $mobileDir 'node_modules/expo/bin/cli'))) {
     throw 'Install mobile dependencies first: cd apps/mobile; npm ci --legacy-peer-deps'
 }
-if (-not (Test-LocalPort 8001)) {
-    Start-Process -FilePath (Join-Path $aiDir '.venv/Scripts/python.exe') -ArgumentList '-m','uvicorn','main:app','--host','127.0.0.1','--port','8001' -WorkingDirectory $aiDir -WindowStyle Hidden -RedirectStandardOutput (Join-Path $previewDir 'ai.log') -RedirectStandardError (Join-Path $previewDir 'ai-error.log') | Out-Null
+$aiPython = Join-Path $aiDir '.venv/Scripts/python.exe'
+if (-not (Test-LocalPort $AiPort) -and -not (Test-Path $aiPython)) {
+    throw 'Create the AI server environment first (Python 3.11): cd ai-server; py -3.11 -m venv .venv; .venv/Scripts/python.exe -m pip install -r requirements.txt'
+}
+if (-not (Test-LocalPort $AiPort)) {
+    Start-Process -FilePath $aiPython -ArgumentList '-m','uvicorn','main:app','--host','127.0.0.1','--port',"$AiPort" -WorkingDirectory $aiDir -WindowStyle Hidden -RedirectStandardOutput (Join-Path $previewDir 'ai.log') -RedirectStandardError (Join-Path $previewDir 'ai-error.log') | Out-Null
 }
 if (-not (Test-LocalPort 5000)) {
     $env:ASPNETCORE_ENVIRONMENT = 'Development'
-    $env:AiServer__Url = 'http://127.0.0.1:8001'
+    $env:AiServer__Url = "http://127.0.0.1:$AiPort"
     Start-Process -FilePath 'dotnet' -ArgumentList 'run','--no-build','--no-launch-profile','--urls','http://0.0.0.0:5000' -WorkingDirectory $apiDir -WindowStyle Hidden -RedirectStandardOutput (Join-Path $previewDir 'api.log') -RedirectStandardError (Join-Path $previewDir 'api-error.log') | Out-Null
 }
 if (Test-LocalPort 8081) {
