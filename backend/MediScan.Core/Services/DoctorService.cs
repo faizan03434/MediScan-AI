@@ -197,7 +197,7 @@ public class DoctorService : IDoctorService
                 TotalScans      = totalScans,
                 LastScanResult  = lastScan == null
                     ? null
-                    : SafeResultText(lastScan, ResolveStoredResult(lastScan)),
+                    : ResolveStoredResult(lastScan).DetectionResult,
                 LastScanDate    = lastScan?.CreatedAt,
                 AllowedScanTypes = effectiveAllowedTypes,
                 ConsentGrantedAt = consent.RespondedAt ?? consent.RequestedAt,
@@ -355,13 +355,6 @@ public class DoctorService : IDoctorService
         return ClinicalScanPolicy.Resolve(candidate, scan.ScanType);
     }
 
-    private static string SafeResultText(ScanRecord scan, AiInferenceResult result) => scan.Status switch
-    {
-        ScanStatus.Completed => result.DetectionResult,
-        ScanStatus.Failed => "Photo processing failed",
-        _ => "Processing photo",
-    };
-
     private static DoctorScanResultDto MapScanToDto(ScanRecord s)
     {
         var result = ResolveStoredResult(s);
@@ -370,7 +363,7 @@ public class DoctorService : IDoctorService
             Id                     = s.Id,
             ScanType               = s.ScanType,
             Status                 = s.Status,
-            DetectionResult        = SafeResultText(s, result),
+            DetectionResult        = result.DetectionResult,
             ConfidenceScore        = result.ConfidenceScore,
             DetectionDetails       = result.DetectionDetails,
             AiRecommendation       = result.Recommendation,

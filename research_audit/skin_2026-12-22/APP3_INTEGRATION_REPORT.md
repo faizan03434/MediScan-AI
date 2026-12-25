@@ -4,7 +4,7 @@ Date: 2026-12-25
 Repository: `D:\MediScan\MediScan-AI-research`
 Branch: `research/skin-experiments`
 Starting HEAD: `3700005692b7d8cdda53108da8b1f8b2656c6265` (`feat(auth): secure web admin cookie sessions`)
-Commit subject: `fix(doctor): enforce safe consent-scoped scan views` (local commit only; no push)
+Commits: `cfbde93d11ae2d101838375de6fd250b2cb0048a` (`fix(doctor): enforce safe consent-scoped scan views`) and follow-up `fix(doctor): apply release policy to non-completed doctor scans` (local commits only; no push)
 
 This report accompanies the APP-3A completion of the existing uncommitted APP-3 work. Clinical inference remains disabled and the application remains a research/development preview.
 
@@ -13,7 +13,7 @@ This report accompanies the APP-3A completion of the existing uncommitted APP-3 
 - Preserved the existing uncommitted APP-3 consent-scope work in `DoctorService.cs`, `request-access.tsx`, and `DoctorConsentScopeTests.cs`, then completed the missing safety integrations.
 - Added doctor-specific, metadata-only DTOs `DoctorScanResultDto` and `DoctorScanHistoryDto` with no `ImageUrl` or `ImageBlobName` properties (`backend/MediScan.Core/DTOs/Doctor/DoctorDtos.cs:69-93`).
 - Updated `IDoctorService` and `DoctorController` doctor scan-history/detail contracts to return the doctor DTOs (`backend/MediScan.Core/Interfaces/IDoctorService.cs:28-32`; `backend/MediScan.API/Controllers/DoctorController.cs:114-137`).
-- Updated `DoctorService` so doctor-facing summary, history, and detail results pass through `ClinicalScanPolicy.Resolve` via one private projection path (`backend/MediScan.Core/Services/DoctorService.cs:341-382`). The patient summary uses the same resolved text (`DoctorService.cs:198-200`).
+- Updated `DoctorService` so every doctor-facing summary, history, and detail result passes through `ClinicalScanPolicy.Resolve` via one private projection path (`backend/MediScan.Core/Services/DoctorService.cs:341-375`). The patient summary uses the same resolved text (`DoctorService.cs:198-200`), and non-completed records preserve `Status` as metadata while still returning the exact policy abstention output.
 - Removed doctor-facing image URLs and rendering: mobile doctor patient history now shows the neutral module icon placeholder instead of `ProtectedImage` (`apps/mobile/src/app/doctor/patient/[id].tsx:132-140`), and the doctor scan detail screen states the metadata-only boundary (`apps/mobile/src/app/doctor/patient/scan/[scanId].tsx:25`).
 - Updated the mobile doctor service types to omit `imageUrl` (`apps/mobile/src/services/doctorService.ts:3-11,75-88`).
 - Added regression tests and a dependency-free mobile metadata-only guard script:
@@ -25,17 +25,17 @@ This report accompanies the APP-3A completion of the existing uncommitted APP-3 
 ## 2. Before/after behavior and safety/privacy reason
 
 - Before: `DoctorService.MapScanToDto` copied stored `DetectionResult`, `ConfidenceScore`, `DetectionDetails`, `AiRecommendation`, next-scan fields, and `ImageUrl` directly. `PatientSummaryDto.LastScanResult` copied raw `DetectionResult`. Legacy or previously stored rows with unvalidated predictions/advice could therefore be surfaced to clinicians as if validated.
-- After: completed doctor-facing scans are resolved through the same release-policy gate used by owner views (`ClinicalScanPolicy.Resolve`, `backend/MediScan.Core/Services/ClinicalScanPolicy.cs:50-55`). Policy-compatible records preserve their policy-compatible result; non-policy legacy records fail closed to the exact release abstention result, confidence, details, and recommendation from the policy. Legacy next-scan guidance/date fields are not exposed. Non-completed scans show the existing owner status text rather than stored legacy values.
+- After: doctor-facing summaries, history entries, and scan details are resolved through the same release-policy gate used by owner views (`ClinicalScanPolicy.Resolve`, `backend/MediScan.Core/Services/ClinicalScanPolicy.cs:50-55`). Completed policy-compatible records preserve their policy-compatible result; non-policy legacy records and non-completed records fail closed to the exact release abstention result, confidence representation, details, and recommendation from the policy while preserving non-clinical metadata such as `Status`. Legacy next-scan guidance/date fields are not exposed.
 - Privacy reason: doctor consent authorizes metadata review only. Doctor DTOs no longer expose owner-only media URLs, and doctor screens no longer issue requests to `/api/v1/media` that would necessarily fail or imply image access.
 - Owner behavior is unchanged: `ScanService.MapToDto` (`backend/MediScan.Core/Services/ScanService.cs:201-232`) and `MediaController.Get` (`backend/MediScan.API/Controllers/MediaController.cs:13-22`) were not modified. Owner media access remains owner-only, `no-store`, and audited as `Media.Read`.
 - No historical database records were mutated; the policy is applied only during projection.
 
 ## 3. Consent-scan-type rules and regression coverage
 
-- Empty explicitly selected scan-type lists are rejected by `ParseRequestedScanTypes` (`DoctorService.cs:251-265`), and the mobile request screen blocks submission when `allTypes` is false and zero types are selected (`apps/mobile/src/app/doctor/request-access.tsx:41-44,51,233`).
+- Empty explicitly selected scan-type lists are rejected by `ParseRequestedScanTypes` (`DoctorService.cs:251-266`), and the mobile request screen blocks submission when `allTypes` is false and zero types are selected (`apps/mobile/src/app/doctor/request-access.tsx:41-44,51,233`).
 - Unknown, non-canonical, case-mismatched, and numeric enum values are rejected. Canonical names come from the existing `ScanType` enum.
 - Omitted/null requested scope remains unrestricted (null stored scope); explicit scopes are stored as normalized canonical JSON.
-- Stored scope parsing (`DoctorService.cs:270-286`) treats malformed, empty, null, object, unknown, or non-canonical explicit scopes fail-closed as no scan types.
+- Stored scope parsing (`DoctorService.cs:270-287`) treats malformed, empty, null, object, unknown, or non-canonical explicit scopes fail-closed as no scan types.
 - Summary (`DoctorService.cs:155-208`), history (`:212-236`), and detail (`:238-248`) apply the same active-consent check (`:298-316`) and scan-type filtering. Active consent requires `Granted`, no `RevokedAt`, and not expired.
 - Regression coverage in `DoctorConsentScopeTests.cs`:
   - `ConsentRequestRejectsEmptyUnknownOrNonCanonicalScanTypes` (`:92`)
@@ -50,8 +50,9 @@ This report accompanies the APP-3A completion of the existing uncommitted APP-3 
 ## 4. Doctor result-policy, DTO, and image-access behavior
 
 - New doctor DTOs expose `Id`, `ScanType`, `Status`, `DetectionResult`, `ConfidenceScore`, `DetectionDetails`, `AiRecommendation`, `NextScanRecommendation`, `NextScanDate`, `CreatedAt`, and `CompletedAt`, with no image URL/blob fields (`DoctorDtos.cs:72-93`).
-- `ResolveStoredResult` and `MapScanToDto` reuse `ClinicalScanPolicy.Resolve`; no duplicate policy rules were added to the service (`DoctorService.cs:341-382`).
+- `ResolveStoredResult` and `MapScanToDto` reuse `ClinicalScanPolicy.Resolve`; no duplicate policy rules were added to the service (`DoctorService.cs:341-375`).
 - `DoctorScanPolicyTests.cs:74` seeds both a policy-compatible current record and a deliberately unsafe legacy record (raw diagnosis, confidence `0.97`, clinical-approval details, legacy drug advice, next-scan fields, and image URLs). It verifies summary, history, and detail return the actual policy output for result text, confidence, details, and recommendation; preserve metadata; hide legacy values; expose no image URLs; and retain `Doctor.ViewPatientData` audits.
+- `DoctorScanPolicyTests.cs:182` additionally seeds legacy `Pending` and `Failed` records and verifies they preserve status metadata while returning the exact policy abstention output for summary, history, and detail with no legacy result, confidence, details, recommendation, next-scan, or image values.
 - `DoctorMediaAccessTests.cs:58` verifies a doctor with active consent receives 404 from `MediaController.Get`, no storage download occurs, and no media audit is added; the owner receives the PNG with `Cache-Control: no-store` and one `Media.Read` audit entry. A doctor retry after the owner read remains denied.
 - `apps/mobile/scripts/test-doctor-metadata-only.cjs` verifies no doctor screen references `ProtectedImage`, `imageUrl`, or `/api/v1/media`, doctor service types omit `imageUrl`, and empty explicit consent selections are blocked.
 
@@ -70,7 +71,7 @@ All commands ran in `D:\MediScan\MediScan-AI-research` or its listed subdirector
 
 - Backend:
   - Command: `dotnet test backend\MediScan.Tests\MediScan.Tests.csproj -c Release --no-restore --logger "console;verbosity=minimal"`
-  - Result: **170 passed, 0 failed, 5 skipped, total 175** in 11 s. The build compiled Core, Infra, Operations, Migrations.Postgres, API, and Tests.
+  - Result: **171 passed, 0 failed, 5 skipped, total 176** in 10 s. The build compiled Core, Infra, Operations, Migrations.Postgres, API, and Tests.
   - Skipped: five opt-in `PostgresIntegrationTests` (`ConcurrentSelfDemotionsCannotRemoveBothAdministrators`, `CentralOtpSurvivesInstancesAndSharesFailureAndResendBudgets`, `ConcurrentCentralOtpClientsCannotDoubleIssueOrConsume`, `FreshProductionSchemaMigratesAndRoundTripsActualProviderTypes`, `ConcurrentRefreshClientsCanConsumeBearerOnlyOnce`) because `MEDISCAN_TEST_POSTGRES` is unset.
 - AI server (no source changes; regression sanity check):
   - Command from `ai-server`: `$env:PYTHONDONTWRITEBYTECODE='1'; .\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider`

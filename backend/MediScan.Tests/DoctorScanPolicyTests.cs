@@ -178,6 +178,73 @@ public class DoctorScanPolicyTests
         });
     }
 
+    [Fact]
+    public async Task NonCompletedLegacyRecordsAlsoUseExactPolicyResult()
+    {
+        await using var f = new Fixture();
+        await f.Initialize();
+        var doctor = await f.CreateUser("doctor@example.com", "Doctor");
+        var patient = await f.CreateUser("patient@example.com", "User");
+        f.Db.PatientConsents.Add(new PatientConsent
+        {
+            DoctorUserId = doctor.Id,
+            PatientUserId = patient.Id,
+            Status = ConsentStatus.Granted,
+            RespondedAt = DateTime.UtcNow,
+        });
+        var now = DateTime.UtcNow;
+        var failed = new ScanRecord
+        {
+            UserId = patient.Id,
+            ScanType = ScanType.Anemia,
+            Status = ScanStatus.Failed,
+            DetectionResult = "Failed legacy prediction",
+            ConfidenceScore = 0.88f,
+            DetectionDetails = "{\"clinical_approved\":true}",
+            AiRecommendation = "Failed legacy-drug",
+            ImageUrl = "/api/v1/media/scans/patient/failed.png",
+            CreatedAt = now.AddHours(-1),
+        };
+        var pending = new ScanRecord
+        {
+            UserId = patient.Id,
+            ScanType = ScanType.Wound,
+            Status = ScanStatus.Pending,
+            DetectionResult = "Pending legacy diagnosis",
+            ConfidenceScore = 0.91f,
+            DetectionDetails = "{\"clinical_inference\":true}",
+            AiRecommendation = "Pending legacy-drug",
+            NextScanRecommendation = "Scan tomorrow",
+            NextScanDate = now.AddDays(1),
+            ImageUrl = "/api/v1/media/scans/patient/pending.png",
+            CreatedAt = now,
+        };
+        f.Db.ScanRecords.AddRange(failed, pending);
+        await f.Db.SaveChangesAsync();
+
+        var summary = Assert.Single(await f.Doctors.GetMyPatientsAsync(doctor.Id));
+        Assert.Equal(
+            ClinicalScanPolicy.ForCurrentRelease(ScanType.Wound).DetectionResult,
+            summary.LastScanResult);
+        Assert.DoesNotContain("Pending legacy", summary.LastScanResult);
+
+        var history = await f.Doctors.GetPatientScansAsync(doctor.Id, patient.Id);
+        var historyPending = Assert.Single(history.Scans, s => s.Id == pending.Id);
+        var historyFailed = Assert.Single(history.Scans, s => s.Id == failed.Id);
+        Assert.Equal(ScanStatus.Pending, historyPending.Status);
+        Assert.Equal(ScanStatus.Failed, historyFailed.Status);
+        AssertSafeProjection(historyPending, pending,
+            ClinicalScanPolicy.ForCurrentRelease(ScanType.Wound));
+        AssertSafeProjection(historyFailed, failed,
+            ClinicalScanPolicy.ForCurrentRelease(ScanType.Anemia));
+
+        var detail = await f.Doctors.GetPatientScanAsync(doctor.Id, patient.Id, pending.Id);
+        Assert.NotNull(detail);
+        AssertSafeProjection(detail!, pending,
+            ClinicalScanPolicy.ForCurrentRelease(ScanType.Wound));
+        Assert.Equal(ScanStatus.Pending, detail!.Status);
+    }
+
     private static void AssertSafeProjection(
         DoctorScanResultDto actual, ScanRecord source, AiInferenceResult expected)
     {
