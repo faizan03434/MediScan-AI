@@ -89,6 +89,15 @@ public class ScanService : IScanService
         catch (Exception ex)
         {
             scan.Status = ScanStatus.Failed;
+            // A failed completion write must not leave completion metadata or
+            // unvalidated result fields attached to the failed record.
+            scan.CompletedAt = null;
+            scan.DetectionResult = null;
+            scan.ConfidenceScore = null;
+            scan.DetectionDetails = null;
+            scan.AiRecommendation = null;
+            scan.NextScanRecommendation = null;
+            scan.NextScanDate = null;
             try
             {
                 await _db.SaveChangesAsync();
