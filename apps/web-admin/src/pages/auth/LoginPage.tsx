@@ -14,18 +14,16 @@ type Form = z.infer<typeof schema>;
 
 export default function LoginPage() {
   const navigate = useNavigate();
-  const { login } = useAuthStore();
+  const { login, isAuthenticated } = useAuthStore();
   const [error, setError] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [backendStatus, setBackendStatus] = useState<'checking' | 'connected' | 'disconnected'>('checking');
 
   const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<Form>({
     resolver: zodResolver(schema),
-    defaultValues: {
-      email: 'admin@mediscan.ai',
-      password: 'Admin@1234',
-    },
   });
+
+  useEffect(() => { if (isAuthenticated) navigate('/dashboard', { replace: true }); }, [isAuthenticated, navigate]);
 
   // Check backend connection on mount
   useEffect(() => {
@@ -54,10 +52,12 @@ export default function LoginPage() {
       await login(data.email, data.password);
       navigate('/dashboard');
     } catch (err: unknown) {
-      console.error('Login error:', err);
       let message = 'Login failed. Please try again.';
-      
-      if (err instanceof Error) {
+
+      const responseMessage = (err as { response?: { data?: { message?: unknown } } })?.response?.data?.message;
+      if (typeof responseMessage === 'string' && responseMessage.includes('Admin access required')) {
+        message = '⚠️ Admin access required. This account does not have admin privileges.';
+      } else if (err instanceof Error) {
         if (err.message.includes('Network Error') || err.message.includes('ECONNREFUSED')) {
           message = '🔴 Backend server is not running. Start with: cd backend/MediScan.API && dotnet run';
           setBackendStatus('disconnected');
@@ -136,7 +136,7 @@ export default function LoginPage() {
                 {...register('email')}
                 type="email"
                 className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all outline-none text-gray-800 placeholder-gray-400"
-                placeholder="admin@mediscan.ai"
+                placeholder="Enter your email"
                 autoComplete="email"
               />
               {errors.email && (
@@ -214,17 +214,6 @@ export default function LoginPage() {
             </button>
           </form>
 
-          {/* Default Credentials Info */}
-          <div className="mt-6 p-4 bg-blue-50 border border-blue-200 rounded-lg">
-            <div className="flex items-start gap-3">
-              <div className="text-2xl">🔑</div>
-              <div className="flex-1">
-                <p className="text-sm font-semibold text-blue-900 mb-1">Default Credentials</p>
-                <p className="text-xs text-blue-700"><span className="font-medium">Email:</span> admin@mediscan.ai</p>
-                <p className="text-xs text-blue-700"><span className="font-medium">Password:</span> Admin@1234</p>
-              </div>
-            </div>
-          </div>
         </div>
 
         {/* Footer */}
@@ -233,7 +222,7 @@ export default function LoginPage() {
             <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
               <path fillRule="evenodd" d="M5 9V7a5 5 0 0110 0v2a2 2 0 012 2v5a2 2 0 01-2 2H5a2 2 0 01-2-2v-5a2 2 0 012-2zm8-2v2H7V7a3 3 0 016 0z" clipRule="evenodd" />
             </svg>
-            Admin access only · HIPAA-compliant
+            Admin access only · Authorized personnel
           </p>
         </div>
       </div>

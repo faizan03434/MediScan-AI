@@ -19,6 +19,8 @@ public class ProductionConfigurationTests
     [InlineData("AllowedOrigins:0", "https://user:password@app.example.com")]
     [InlineData("AllowedHosts", "*")]
     [InlineData("Jwt:ExpiryMinutes", "1440")]
+    [InlineData("WebAuth:CookieSecure", "false")]
+    [InlineData("WebAuth:CookieSameSite", "Invalid")]
     public void UnsafeDefaultsCannotStartProduction(string key, string value)
     {
         var values = Valid(); values[key] = value;

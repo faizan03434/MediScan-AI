@@ -90,6 +90,18 @@ public class AuthService : IAuthService
             .FirstOrDefaultAsync(r => r.Token == hash)
             ?? throw new UnauthorizedAccessException("Invalid refresh token.");
 
+        var now = DateTime.UtcNow;
+        // Reuse detection: a revoked-but-replaced token indicates replay of an
+        // already-rotated refresh token. Revoke active refresh tokens for this
+        // user (affected family fallback) to contain possible token theft.
+        if (token.RevokedAt != null && token.ReplacedByToken != null)
+        {
+            await _db.RefreshTokens.Where(t => t.UserId == token.UserId && t.RevokedAt == null)
+                .ExecuteUpdateAsync(update => update.SetProperty(t => t.RevokedAt, now));
+            await transaction.CommitAsync();
+            throw new UnauthorizedAccessException("Refresh token reuse detected. Sign in again.");
+        }
+
         if (!token.IsActive || string.IsNullOrEmpty(token.SecurityStamp))
             throw new UnauthorizedAccessException("Refresh token is expired or revoked.");
 
@@ -97,10 +109,17 @@ public class AuthService : IAuthService
             .ExecuteUpdateAsync(update => update.SetProperty(u => u.UpdatedAt, u => u.UpdatedAt));
         if (active != 1) throw new UnauthorizedAccessException("Session invalidated. Sign in again.");
         var user = await _db.Users.AsNoTracking().SingleAsync(u => u.Id == token.UserId);
-        var issued = GenerateRefreshToken(user); var now = DateTime.UtcNow;
+        var issued = GenerateRefreshToken(user);
         var claimed = await _db.RefreshTokens.Where(t => t.Id == token.Id && t.RevokedAt == null && t.ExpiresAt > now && t.SecurityStamp == user.SecurityStamp)
             .ExecuteUpdateAsync(update => update.SetProperty(t => t.RevokedAt, now).SetProperty(t => t.ReplacedByToken, issued.Entity.Token));
-        if (claimed != 1) throw new UnauthorizedAccessException("Refresh token was already used or revoked.");
+        if (claimed != 1)
+        {
+            // Concurrent refresh race or replay: revoke active tokens for this user.
+            await _db.RefreshTokens.Where(t => t.UserId == token.UserId && t.RevokedAt == null)
+                .ExecuteUpdateAsync(update => update.SetProperty(t => t.RevokedAt, now));
+            await transaction.CommitAsync();
+            throw new UnauthorizedAccessException("Refresh token was already used or revoked.");
+        }
         _db.RefreshTokens.Add(issued.Entity);
         await _db.SaveChangesAsync();
         await transaction.CommitAsync();
@@ -119,6 +138,15 @@ public class AuthService : IAuthService
     {
         var hash = TokenHash(refreshToken);
         await _db.RefreshTokens.Where(r => r.Token == hash && r.UserId == userId && r.RevokedAt == null)
+            .ExecuteUpdateAsync(update => update.SetProperty(r => r.RevokedAt, DateTime.UtcNow));
+    }
+
+    // Used by browser logout when the access token has expired and no user id is
+    // available. Possession of the opaque refresh cookie is sufficient to revoke it.
+    public async Task RevokeRefreshTokenAsync(string refreshToken)
+    {
+        var hash = TokenHash(refreshToken);
+        await _db.RefreshTokens.Where(r => r.Token == hash && r.RevokedAt == null)
             .ExecuteUpdateAsync(update => update.SetProperty(r => r.RevokedAt, DateTime.UtcNow));
     }
 
@@ -218,16 +246,22 @@ public class AuthService : IAuthService
         return new JwtSecurityTokenHandler().WriteToken(token);
     }
 
-    private static (RefreshToken Entity, string Raw) GenerateRefreshToken(ApplicationUser user)
+    private (RefreshToken Entity, string Raw) GenerateRefreshToken(ApplicationUser user)
     {
-        var raw = Convert.ToBase64String(RandomNumberGenerator.GetBytes(64));
+        // Base64url (no '+', '/', or '=') keeps the opaque token unchanged when
+        // stored in a browser cookie without percent-encoding.
+        var raw = Convert.ToBase64String(RandomNumberGenerator.GetBytes(64))
+            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
         return (new RefreshToken
         {
             UserId = user.Id, SecurityStamp = user.SecurityStamp, Token = TokenHash(raw),
-            ExpiresAt = DateTime.UtcNow.AddDays(7),
+            ExpiresAt = DateTime.UtcNow.AddDays(GetRefreshTokenExpiryDays()),
             CreatedAt = DateTime.UtcNow
         }, raw);
     }
+
+    private int GetRefreshTokenExpiryDays()
+        => int.TryParse(_config["Jwt:RefreshTokenExpiryDays"], out var days) && days > 0 ? days : 7;
     private static string TokenHash(string token)
     {
         if (string.IsNullOrEmpty(token) || token.Length > 256) throw new UnauthorizedAccessException("Invalid refresh token.");

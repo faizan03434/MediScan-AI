@@ -1,4 +1,5 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { useEffect } from 'react';
 import useAuthStore from './store/authStore';
 import LoginPage from './pages/auth/LoginPage';
 import DashboardLayout from './components/common/DashboardLayout';
@@ -8,11 +9,15 @@ import ScansPage from './pages/scans/ScansPage';
 import AuditPage from './pages/audit/AuditPage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const { isAuthenticated } = useAuthStore();
+  const { isAuthenticated, isLoading } = useAuthStore();
+  if (isLoading) return <div style={{ padding: 24 }}>Loading...</div>;
   return isAuthenticated ? <>{children}</> : <Navigate to="/login" replace />;
 }
 
 export default function App() {
+  const checkAuth = useAuthStore((s) => s.checkAuth);
+  useEffect(() => { void checkAuth(); }, [checkAuth]);
+
   return (
     <BrowserRouter>
       <Routes>
