@@ -9,7 +9,7 @@ public enum ConsentStatus
 
 /// <summary>
 /// Records a patient's consent for a specific doctor to view their scans.
-/// HIPAA requirement: explicit written consent before any data sharing.
+/// Explicit consent is required before any data sharing.
 /// </summary>
 public class PatientConsent
 {

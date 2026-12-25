@@ -249,7 +249,7 @@ try
         {
             Title = "MediScan AI API",
             Version = "v1",
-            Description = "HIPAA-aware Medical AI Detection API",
+            Description = "Medical AI Detection API (research preview; results are not clinical diagnoses)",
             Contact = new OpenApiContact { Name = "Faizan", Email = "dev@mediscan.ai" }
         });
 
