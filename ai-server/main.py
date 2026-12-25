@@ -45,8 +45,11 @@ async def lifespan(app: FastAPI):
     logger.info(
         "Skin research triage readiness",
         ready=skin_service.ready,
+        state=skin_service.readiness_status()["state"],
         version=skin_service.model_version,
-        mode=skin_service.mode,
+        mode=skin_service.model_mode,
+        requested_mode=skin_service.mode,
+        integrity_status=skin_service.integrity_status,
         reason=skin_service.reason,
     )
 
@@ -139,6 +142,7 @@ async def root():
             "document_ocr":       "/api/v1/documents/ocr",
             "model_status":       "/api/v1/models/status",
             "liveness":           "/health/live",
+            "readiness":          "/health/ready",
         }
     }
 
@@ -174,19 +178,60 @@ async def custom_redoc_ui():
 async def health(request: Request, _: str = Depends(verify_api_key)):
     import torch
     skin_service = getattr(request.app.state, "skin_inference", None)
+    skin_status = (
+        skin_service.readiness_status()
+        if skin_service is not None
+        else {
+            "status": "not_ready",
+            "state": "not_loaded",
+            "ready": False,
+            "clinical_approved": False,
+            "reason": "not_initialized",
+        }
+    )
     return {
         "status": "healthy",
+        "ready": bool(skin_status.get("ready")),
+        "clinical_inference_enabled": False,
         "gpu_available": torch.cuda.is_available(),
         "gpu_name": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
-        "skin_triage": skin_service.readiness_status() if skin_service is not None else {"ready": False, "clinical_approved": False},
+        "skin_triage": skin_status,
     }
 
 
+@app.get("/health/ready", tags=["Info"])
+async def readiness_probe(request: Request, _: str = Depends(verify_api_key)):
+    skin_service = getattr(request.app.state, "skin_inference", None)
+    if skin_service is None:
+        payload = {
+            "status": "not_ready",
+            "state": "not_loaded",
+            "ready": False,
+            "clinical_approved": False,
+            "reason": "not_initialized",
+        }
+    else:
+        payload = skin_service.readiness_status()
+    return JSONResponse(status_code=200 if payload.get("ready") else 503, content=payload)
+
+
 @app.get("/models/status", tags=["Info"])
-async def models_status(_: str = Depends(verify_api_key)):
-    """Check which trained model files exist."""
+async def models_status(request: Request, _: str = Depends(verify_api_key)):
+    """Check which legacy trained model files exist and report the active research service."""
     import os
     settings = get_settings()
+    skin_service = getattr(request.app.state, "skin_inference", None)
+    active_skin_research = (
+        skin_service.readiness_status()
+        if skin_service is not None
+        else {
+            "status": "not_ready",
+            "state": "not_loaded",
+            "ready": False,
+            "clinical_approved": False,
+            "reason": "not_initialized",
+        }
+    )
     model_files = {
         "anemia_yolo":          "anemia_yolo.pt",
         "anemia_classifier":    "anemia_efficientnet_b4.pt",
@@ -206,4 +251,9 @@ async def models_status(_: str = Depends(verify_api_key)):
             "filename": filename,
             "status": "present_unvalidated" if exists else "not_trained_yet"
         }
-    return {"models": status, "clinical_inference_enabled": False, "mode": "research_preview"}
+    return {
+        "models": status,
+        "active_skin_research": active_skin_research,
+        "clinical_inference_enabled": False,
+        "mode": "research_preview",
+    }

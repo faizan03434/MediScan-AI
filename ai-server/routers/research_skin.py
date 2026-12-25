@@ -2,17 +2,22 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi.concurrency import run_in_threadpool
 
 from config import get_settings
+from services.skin_inference import (
+    MetadataValidationError,
+    SkinInferenceError,
+    SkinTriageResponse,
+)
 from utils.auth_utils import verify_api_key
 from utils.image_utils import pil_from_bytes, validate_image_size
 
 router = APIRouter(prefix="/api/v1/research/skin", tags=["Skin Research Triage"])
 
 
-@router.post("/triage")
+@router.post("/triage", response_model=SkinTriageResponse)
 async def skin_research_triage(
     request: Request,
     image: UploadFile = File(...),
-    age: float | None = Form(None),
+    age: str | None = Form(None),
     sex: str | None = Form(None),
     lesion_location: str | None = Form(None),
     _: str = Depends(verify_api_key),
@@ -42,10 +47,30 @@ async def skin_research_triage(
     except Exception:
         raise HTTPException(status_code=422, detail="Image could not be decoded")
 
-    return await run_in_threadpool(
-        service.predict,
-        pil_img,
-        age,
-        sex,
-        lesion_location,
-    )
+    try:
+        return await run_in_threadpool(
+            service.predict,
+            pil_img,
+            age,
+            sex,
+            lesion_location,
+        )
+    except MetadataValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "Invalid patient metadata",
+                "field": exc.field,
+                "message": str(exc),
+                "clinical_approved": False,
+            },
+        )
+    except SkinInferenceError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "Skin research inference failed closed",
+                "message": str(exc),
+                "clinical_approved": False,
+            },
+        )

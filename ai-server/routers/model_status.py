@@ -3,7 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from utils.auth_utils import verify_api_key
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,21 +38,37 @@ def research_skin_status(directory=None):
         'invalid_metadata'}
 
 @router.get('/status')
-async def status(_: str = Depends(verify_api_key)):
+async def status(request: Request, _: str = Depends(verify_api_key)):
+    skin_service = getattr(request.app.state, 'skin_inference', None)
+    active_skin_research = (
+        skin_service.readiness_status()
+        if skin_service is not None
+        else {
+            'status': 'not_ready',
+            'state': 'not_loaded',
+            'ready': False,
+            'clinical_approved': False,
+            'reason': 'not_initialized',
+        }
+    )
     return {'clinical_inference_enabled': False,
         'modules': {m: {'clinical_approved': False, 'status': 'validation_required'}
                     for m in ['anemia', 'skin', 'posture', 'eye', 'wound', 'tongue', 'retina']},
-        'skin_research': research_skin_status(),
-        'skin_patient_research': research_skin_status(ROOT / 'models/research/skindisnet-cnn-v2'),
-        'skin_transfer_research': research_skin_status(ROOT / 'models/research/skindisnet-mobilenet-v1'),
-        'skin_finetuned_research': research_skin_status(ROOT / 'models/research/skindisnet-finetuned-v1'),
-        'medical_research': {name: research_skin_status(ROOT / 'models/research' / directory)
-            for name, directory in {'anemia_conjunctiva': 'anemia-conjunctiva-pilot-v1',
-                'eye_conjunctivitis': 'eye-conjunctivitis-pilot-v1',
-                'wound_segmentation': 'wound-segmentation-pilot-v1',
-                'wound_unet': 'wound-unet-v1',
-                'posture_sitting': 'sitting-posture-pilot-v1',
-                'retina': 'retina-fundus-pilot-v1'}.items()},
+        'skin_research': active_skin_research,
+        'active_skin_research': active_skin_research,
+        'legacy_research_artifacts': {
+            'skin_research': research_skin_status(),
+            'skin_patient_research': research_skin_status(ROOT / 'models/research/skindisnet-cnn-v2'),
+            'skin_transfer_research': research_skin_status(ROOT / 'models/research/skindisnet-mobilenet-v1'),
+            'skin_finetuned_research': research_skin_status(ROOT / 'models/research/skindisnet-finetuned-v1'),
+            'medical_research': {name: research_skin_status(ROOT / 'models/research' / directory)
+                for name, directory in {'anemia_conjunctiva': 'anemia-conjunctiva-pilot-v1',
+                    'eye_conjunctivitis': 'eye-conjunctivitis-pilot-v1',
+                    'wound_segmentation': 'wound-segmentation-pilot-v1',
+                    'wound_unet': 'wound-unet-v1',
+                    'posture_sitting': 'sitting-posture-pilot-v1',
+                    'retina': 'retina-fundus-pilot-v1'}.items()},
+        },
         'ocr': {'weights_present': all((ROOT / 'models/ocr' / f).exists()
                  for f in ['craft_mlt_25k.pth', 'english_g2.pth']), 'windows_offline_fallback': os.name == 'nt',
                  'scope': 'printed English text; user confirmation required'},
