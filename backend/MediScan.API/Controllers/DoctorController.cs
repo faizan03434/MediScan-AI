@@ -8,7 +8,8 @@ using System.Security.Claims;
 namespace MediScan.API.Controllers;
 
 /// <summary>
-/// Doctor role endpoints — requires Role = "Doctor" or "Admin".
+/// Doctor workflow endpoints require the Doctor role. Admin role does not grant
+/// doctor/patient access; patient consent and scan-scope checks still apply.
 ///
 /// Flow:
 ///   1. Doctor calls POST /doctor/consent/request  → sends request to patient
@@ -39,7 +40,7 @@ public class DoctorController : ControllerBase
     /// Patient will receive a notification to accept/deny.
     /// </summary>
     [HttpPost("consent/request")]
-    [Authorize(Roles = "Doctor,Admin")]
+    [Authorize(Roles = "Doctor")]
     [ProducesResponseType(typeof(ApiResponse<ConsentSummaryDto>), 200)]
     public async Task<IActionResult> RequestConsent([FromBody] RequestConsentDto dto)
     {
@@ -50,7 +51,7 @@ public class DoctorController : ControllerBase
 
     /// <summary>Get all consent requests this doctor has sent (and their status).</summary>
     [HttpGet("consent/sent")]
-    [Authorize(Roles = "Doctor,Admin")]
+    [Authorize(Roles = "Doctor")]
     [ProducesResponseType(typeof(ApiResponse<List<ConsentSummaryDto>>), 200)]
     public async Task<IActionResult> GetSentConsents()
     {
@@ -97,7 +98,7 @@ public class DoctorController : ControllerBase
 
     /// <summary>Get list of patients who have granted active consent to this doctor.</summary>
     [HttpGet("patients")]
-    [Authorize(Roles = "Doctor,Admin")]
+    [Authorize(Roles = "Doctor")]
     [ProducesResponseType(typeof(ApiResponse<List<PatientSummaryDto>>), 200)]
     public async Task<IActionResult> GetMyPatients()
     {
@@ -110,7 +111,7 @@ public class DoctorController : ControllerBase
     /// Requires active consent from the patient.
     /// </summary>
     [HttpGet("patients/{patientId}/scans")]
-    [Authorize(Roles = "Doctor,Admin")]
+    [Authorize(Roles = "Doctor")]
     [ProducesResponseType(typeof(ApiResponse<DoctorScanHistoryDto>), 200)]
     [ProducesResponseType(typeof(ApiResponse<object>), 403)]
     public async Task<IActionResult> GetPatientScans(
@@ -127,7 +128,7 @@ public class DoctorController : ControllerBase
 
     /// <summary>Get a specific scan for a patient. Requires active consent.</summary>
     [HttpGet("patients/{patientId}/scans/{scanId:guid}")]
-    [Authorize(Roles = "Doctor,Admin")]
+    [Authorize(Roles = "Doctor")]
     [ProducesResponseType(typeof(ApiResponse<DoctorScanResultDto>), 200)]
     public async Task<IActionResult> GetPatientScan(string patientId, Guid scanId)
     {

@@ -312,23 +312,44 @@ public class DoctorConsentScopeTests
             f.Doctors.GetPatientScanAsync(doctor.Id, patient.Id, scan.Id));
     }
 
-    // APP-3 does not resolve the existing role mismatch: controller routes
-    // still allow Doctor,Admin while the service accepts only Doctor.
+    // APP-5: doctor/patient workflow endpoints are Doctor-only. Admin role
+    // alone must not grant access (no admin-to-doctor bypass); consent and
+    // scan-scope checks still apply after role authorization.
     [Fact]
-    public async Task AdminRoleRouteAndServiceMismatchRemainsUnchanged()
+    public async Task DoctorRoutesRequireDoctorRoleAndServiceRejectsAdmin()
     {
-        foreach (var methodName in new[]
-                 {
-                     "RequestConsent", "GetSentConsents", "GetMyPatients",
-                     "GetPatientScans", "GetPatientScan",
-                 })
+        var doctorOnly = new[]
+        {
+            nameof(DoctorController.RequestConsent),
+            nameof(DoctorController.GetSentConsents),
+            nameof(DoctorController.GetMyPatients),
+            nameof(DoctorController.GetPatientScans),
+            nameof(DoctorController.GetPatientScan),
+        };
+        foreach (var methodName in doctorOnly)
         {
             var method = typeof(DoctorController).GetMethod(methodName);
             Assert.NotNull(method);
             var authorize = Assert.Single(
                 method!.GetCustomAttributes<AuthorizeAttribute>(inherit: false));
-            Assert.Equal("Doctor,Admin", authorize.Roles);
+            Assert.Equal("Doctor", authorize.Roles);
         }
+
+        // Patient-side consent endpoints remain authenticated-user actions (not Doctor-only).
+        foreach (var methodName in new[]
+                 {
+                     nameof(DoctorController.GetReceivedConsents),
+                     nameof(DoctorController.RespondToConsent),
+                     nameof(DoctorController.RevokeConsent),
+                 })
+        {
+            var method = typeof(DoctorController).GetMethod(methodName);
+            Assert.NotNull(method);
+            Assert.Empty(method!.GetCustomAttributes<AuthorizeAttribute>(inherit: false));
+        }
+
+        var classAuthorize = Assert.Single(typeof(DoctorController).GetCustomAttributes<AuthorizeAttribute>(inherit: true));
+        Assert.Null(classAuthorize.Roles); // authenticated; endpoint policies tighten further
 
         await using var f = new Fixture();
         await f.Initialize();
@@ -341,5 +362,56 @@ public class DoctorConsentScopeTests
                 PatientEmail = patient.Email!,
             }));
         Assert.Empty(await f.Db.PatientConsents.ToListAsync());
+    }
+
+    [Fact]
+    public async Task DoctorRolePolicyAllowsDoctorAndRejectsAdminUserAndAnonymous()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddAuthorization();
+        using var provider = services.BuildServiceProvider();
+        var authorization = provider.GetRequiredService<IAuthorizationService>();
+        var policy = new AuthorizationPolicyBuilder()
+            .RequireAuthenticatedUser()
+            .RequireRole("Doctor")
+            .Build();
+
+        var doctor = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.Role, "Doctor")], "test"));
+        var admin = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.Role, "Admin")], "test"));
+        var user = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.Role, "User")], "test"));
+        var anonymous = new ClaimsPrincipal(new ClaimsIdentity());
+
+        Assert.True((await authorization.AuthorizeAsync(doctor, null, policy)).Succeeded);
+        Assert.False((await authorization.AuthorizeAsync(admin, null, policy)).Succeeded);
+        Assert.False((await authorization.AuthorizeAsync(user, null, policy)).Succeeded);
+        Assert.False((await authorization.AuthorizeAsync(anonymous, null, policy)).Succeeded);
+    }
+
+    [Fact]
+    public async Task DoctorWithoutConsentCannotRetrievePatientData()
+    {
+        await using var f = new Fixture();
+        await f.Initialize();
+        var doctor = await f.CreateUser("doctor@example.com", "Doctor");
+        var patient = await f.CreateUser("patient@example.com", "User");
+        f.Db.ScanRecords.Add(new ScanRecord
+        {
+            UserId = patient.Id,
+            ScanType = ScanType.SkinDisease,
+            Status = ScanStatus.Completed,
+            DetectionResult = "hidden",
+            CreatedAt = DateTime.UtcNow,
+        });
+        await f.Db.SaveChangesAsync();
+
+        Assert.Empty(await f.Doctors.GetMyPatientsAsync(doctor.Id));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            f.Doctors.GetPatientScansAsync(doctor.Id, patient.Id));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            f.Doctors.GetPatientScanAsync(doctor.Id, patient.Id, Guid.NewGuid()));
     }
 }
