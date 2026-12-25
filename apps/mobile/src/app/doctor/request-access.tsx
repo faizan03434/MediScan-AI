@@ -38,6 +38,10 @@ export default function RequestAccessScreen() {
       Alert.alert('Invalid Email', 'Please enter a valid patient email address.');
       return;
     }
+    if (!allTypes && selectedTypes.length === 0) {
+      Alert.alert('Select Scan Types', 'Choose at least one scan type or allow access to all scan types.');
+      return;
+    }
 
     setLoading(true);
     try {
@@ -226,8 +230,8 @@ export default function RequestAccessScreen() {
             title="Send Consent Request"
             loading={loading}
             onPress={handleSubmit}
+            disabled={!allTypes && selectedTypes.length === 0}
             fullWidth
-            style={{ opacity: (!allTypes && selectedTypes.length === 0) ? 0.5 : 1 }}
           />
         </ScrollView>
       </KeyboardAvoidingView>

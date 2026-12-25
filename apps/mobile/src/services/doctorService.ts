@@ -1,5 +1,15 @@
 import api from './api';
-import type { ApiResponse, ScanResult, ScanHistory } from '../types';
+import type { ApiResponse, ScanResult } from '../types';
+
+// Doctor views are metadata-only: the API omits owner-only image URLs/blobs.
+export type DoctorScanResult = Omit<ScanResult, 'imageUrl'>;
+
+export interface DoctorScanHistory {
+  scans: DoctorScanResult[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+}
 
 export interface ConsentSummary {
   id: string;
@@ -62,16 +72,16 @@ const doctorService = {
     return data.data;
   },
 
-  async getPatientScans(patientId: string, page = 1): Promise<ScanHistory> {
-    const { data } = await api.get<ApiResponse<ScanHistory>>(
+  async getPatientScans(patientId: string, page = 1): Promise<DoctorScanHistory> {
+    const { data } = await api.get<ApiResponse<DoctorScanHistory>>(
       `/doctor/patients/${patientId}/scans`, { params: { page, pageSize: 10 } },
     );
     if (!data.success || !data.data) throw new Error(data.message);
     return data.data;
   },
 
-  async getPatientScan(patientId: string, scanId: string): Promise<ScanResult> {
-    const { data } = await api.get<ApiResponse<ScanResult>>(
+  async getPatientScan(patientId: string, scanId: string): Promise<DoctorScanResult> {
+    const { data } = await api.get<ApiResponse<DoctorScanResult>>(
       `/doctor/patients/${patientId}/scans/${scanId}`,
     );
     if (!data.success || !data.data) throw new Error(data.message);
