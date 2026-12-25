@@ -41,6 +41,22 @@ public class AuditService : IAuditService
     public async Task<List<AuditLog>> GetLogsAsync(string? userId = null, string? action = null,
         DateTime? from = null, DateTime? to = null, int page = 1, int pageSize = 50)
     {
+        return await FilteredLogs(userId, action, from, to)
+            .OrderByDescending(a => a.CreatedAt)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .ToListAsync();
+    }
+
+    public Task<int> CountLogsAsync(string? userId = null, string? action = null,
+        DateTime? from = null, DateTime? to = null)
+    {
+        return FilteredLogs(userId, action, from, to).CountAsync();
+    }
+
+    private IQueryable<AuditLog> FilteredLogs(string? userId, string? action,
+        DateTime? from, DateTime? to)
+    {
         var query = _db.AuditLogs.AsNoTracking().AsQueryable();
 
         if (!string.IsNullOrEmpty(userId))
@@ -55,10 +71,6 @@ public class AuditService : IAuditService
         if (to.HasValue)
             query = query.Where(a => a.CreatedAt <= to.Value);
 
-        return await query
-            .OrderByDescending(a => a.CreatedAt)
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
-            .ToListAsync();
+        return query;
     }
 }

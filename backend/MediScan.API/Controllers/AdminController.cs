@@ -314,16 +314,15 @@ public class AdminController : ControllerBase
         if (page < 1) page = 1;
         if (pageSize < 1 || pageSize > 200) pageSize = 50;
 
+        var total = await _audit.CountLogsAsync(userId, action, from, to);
         var logs = await _audit.GetLogsAsync(userId, action, from, to, page, pageSize);
-
-        var total = logs.Count; // simplified — would need COUNT query for exact total
         var result = new
         {
             items      = logs,
             totalCount = total,
             page,
             pageSize,
-            totalPages = Math.Max(1, (int)Math.Ceiling((double)total / pageSize)),
+            totalPages = (int)Math.Ceiling((double)total / pageSize),
         };
 
         return Ok(ApiResponse<object>.Ok(result));
