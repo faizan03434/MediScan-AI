@@ -360,12 +360,18 @@ try
         //   browser cookies, so they are unaffected.
         // - Web-admin cookie sessions send the CSRF request token in X-CSRF-TOKEN.
         // - /api/v1/auth/web/* state-changing endpoints are always protected.
-        // Must run before UseAuthentication so cookie->Authorization promotion
+        // Capture before UseAuthentication so cookie->Authorization promotion
         // cannot hide that the request was cookie-authenticated.
-        if (!await WebAuthCsrf.ValidateAsync(context)) return;
+        WebAuthCsrf.CaptureRequirement(context);
         await next();
     });
     app.UseAuthentication();
+    app.Use(async (context, next) =>
+    {
+        // Validate after authentication so antiforgery can bind to the user.
+        if (!await WebAuthCsrf.ValidateAsync(context)) return;
+        await next();
+    });
     app.UseAuthorization();
     app.UseRateLimiter();
     app.MapControllers();

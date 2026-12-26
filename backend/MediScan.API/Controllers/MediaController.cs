@@ -20,6 +20,7 @@ public class MediaController(AppDbContext db, IStorageService storage, IAuditSer
         var stream = await storage.DownloadAsync(blobName);
         await audit.LogAsync("Media.Read", "Media", blobName, userId);
         Response.Headers.CacheControl = "no-store";
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
         // Detect the format from its signature; stored names may use .jpg for PNG/WebP uploads.
         var bytes = new byte[12];
         var count = await stream.ReadAsync(bytes);
