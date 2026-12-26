@@ -278,14 +278,22 @@ public sealed class WebAuthFullHostIntegrationTests
             _environment["Serilog__MinimumLevel__Default"] = "Information";
             _environment["Serilog__MinimumLevel__Override__Microsoft"] = "Warning";
 
-            if (IsHttps)
+            if (IsHttps || _options.Production)
             {
                 using var certificate = CreateLoopbackCertificate();
                 CertThumbprint = certificate.Thumbprint;
                 var certPath = Path.Combine(TempRoot, "host.pfx");
                 File.WriteAllBytes(certPath, certificate.Export(X509ContentType.Pfx, CertPassword));
-                _environment["Kestrel__Certificates__Default__Path"] = certPath;
-                _environment["Kestrel__Certificates__Default__Password"] = CertPassword;
+                if (IsHttps)
+                {
+                    _environment["Kestrel__Certificates__Default__Path"] = certPath;
+                    _environment["Kestrel__Certificates__Default__Password"] = CertPassword;
+                }
+                if (_options.Production)
+                {
+                    _environment["Authentication__DataProtection__CertificatePath"] = certPath;
+                    _environment["Authentication__DataProtection__CertificatePassword"] = CertPassword;
+                }
             }
 
             // Production startup intentionally does not run the Development
