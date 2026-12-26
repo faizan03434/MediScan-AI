@@ -37,6 +37,22 @@ jobs:
           key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
           restore-keys: nuget-${{ runner.os }}-
 
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: |
+            ai-server/requirements_minimal.txt
+            ai-server/requirements.txt
+
+      - name: Create AI server venv for integration tests
+        run: |
+          python -m venv ai-server/.venv
+          ai-server/.venv/bin/python -m pip install --upgrade pip
+          ai-server/.venv/bin/python -m pip install -r ai-server/requirements_minimal.txt
+          ai-server/.venv/bin/python -m pip install opencv-python-headless==4.10.0.84
+
       - name: Restore dependencies
         run: dotnet restore MediScan.sln
         working-directory: backend
@@ -61,6 +77,7 @@ jobs:
           Jwt__Audience: MediScanAIUsers
           AiServer__Url: http://localhost:8000
           AiServer__ApiKey: test-key
+          MEDISCAN_AI_PYTHON: ${{ github.workspace }}/ai-server/.venv/bin/python
 
       - name: Upload Test Results
         uses: actions/upload-artifact@v4

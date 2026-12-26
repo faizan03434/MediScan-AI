@@ -45,12 +45,43 @@ public sealed class FastAiServerFixture : IAsyncLifetime
 
     public string BaseUrl { get; private set; } = "";
 
+    internal static string ResolvePythonExecutable(string aiServerDir, string? overridePath = null, bool? isWindows = null, bool readEnvironment = true)
+    {
+        if (string.IsNullOrWhiteSpace(overridePath) && readEnvironment)
+            overridePath = Environment.GetEnvironmentVariable("MEDISCAN_AI_PYTHON");
+
+        if (!string.IsNullOrWhiteSpace(overridePath))
+        {
+            if (File.Exists(overridePath)) return overridePath;
+            throw new FileNotFoundException(
+                $"AI server Python interpreter override was set but the file was not found: '{overridePath}'. " +
+                "Set MEDISCAN_AI_PYTHON to an existing Python executable, or remove it to use the repository venv.",
+                overridePath);
+        }
+
+        var windows = isWindows ?? OperatingSystem.IsWindows();
+        var candidates = windows
+            ? new[] { Path.Combine(aiServerDir, ".venv", "Scripts", "python.exe") }
+            : new[]
+            {
+                Path.Combine(aiServerDir, ".venv", "bin", "python"),
+                Path.Combine(aiServerDir, ".venv", "bin", "python3")
+            };
+
+        var found = candidates.FirstOrDefault(File.Exists);
+        if (found != null) return found;
+
+        throw new FileNotFoundException(
+            "AI server Python interpreter not found. Set MEDISCAN_AI_PYTHON to a Python executable, " +
+            "or create ai-server/.venv with the supported dependencies. " +
+            $"Checked: {string.Join(", ", candidates.Select(path => $"'{path}'"))}.");
+    }
+
     public async Task InitializeAsync()
     {
         var repoRoot = FindRepoRoot();
         var aiServerDir = Path.Combine(repoRoot, "ai-server");
-        var python = Path.Combine(aiServerDir, ".venv", "Scripts", "python.exe");
-        if (!File.Exists(python)) throw new FileNotFoundException("AI server venv python not found.", python);
+        var python = ResolvePythonExecutable(aiServerDir);
         Directory.CreateDirectory(_tempRoot);
 
         var port = GetFreePort();
