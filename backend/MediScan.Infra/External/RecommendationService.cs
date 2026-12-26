@@ -24,6 +24,12 @@ public class RecommendationService : IRecommendationService
         _logger = logger;
     }
 
+    // External GPT calls are opt-in only. The feature is disabled by default
+    // ("Recommendation:Enabled" is unset) and fails closed: while disabled no
+    // provider request is attempted and a controlled fallback is returned.
+    private bool IsRecommendationServiceEnabled()
+        => bool.TryParse(_config["Recommendation:Enabled"], out var enabled) && enabled;
+
     // ── GPT-4o: Scan advice ───────────────────────────────────
     public async Task<ScanRecommendation> GetScanAdviceAsync(
         ScanType scanType,
@@ -31,9 +37,11 @@ public class RecommendationService : IRecommendationService
         float confidence,
         Core.Interfaces.User? userContext = null)
     {
+        if (!IsRecommendationServiceEnabled())
+            return GetFallbackScanAdvice(scanType, detectionResult);
+
         var systemPrompt =
-            "You are a compassionate medical AI assistant integrated in MediScan AI, " +
-            "a HIPAA-compliant health screening app. " +
+            "You are a compassionate medical AI assistant integrated in MediScan AI. " +
             "Provide clear, actionable, culturally appropriate health advice for Pakistani users. " +
             "Always recommend consulting a doctor. Keep responses concise and structured.";
 
@@ -100,6 +108,13 @@ public class RecommendationService : IRecommendationService
         string? patientAge = null,
         string? patientConditions = null)
     {
+        if (!IsRecommendationServiceEnabled())
+            return new DrugSafetyAnalysis
+            {
+                Summary = "Unable to analyze prescription at this time. Please consult your pharmacist.",
+                Recommendations = new List<string> { "Always consult a licensed pharmacist before starting any medication." }
+            };
+
         if (drugNames.Count == 0)
             return new DrugSafetyAnalysis { Summary = "No medications to analyze." };
 
@@ -163,6 +178,9 @@ public class RecommendationService : IRecommendationService
     // ── GPT-4o: Drug info enrichment ──────────────────────────
     public async Task<string> EnrichDrugInfoAsync(string drugName, string rawInfo)
     {
+        if (!IsRecommendationServiceEnabled())
+            return $"{drugName}: Please consult your pharmacist or doctor for complete information.";
+
         var systemPrompt =
             "You are a medical information assistant. Summarize drug information in simple, " +
             "clear language for a general Pakistani patient. Keep it under 100 words. " +

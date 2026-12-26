@@ -1,5 +1,4 @@
 using MediScan.Core.DTOs.Doctor;
-using MediScan.Core.DTOs.Scan;
 
 namespace MediScan.Core.Interfaces;
 
@@ -25,10 +24,10 @@ public interface IDoctorService
     /// <summary>Get list of patients who granted active consent to this doctor.</summary>
     Task<List<PatientSummaryDto>> GetMyPatientsAsync(string doctorUserId);
 
-    /// <summary>Get scan history for a specific patient (requires active consent).</summary>
-    Task<ScanHistoryDto> GetPatientScansAsync(string doctorUserId, string patientUserId,
+    /// <summary>Get metadata-only scan history for a specific patient (requires active consent).</summary>
+    Task<DoctorScanHistoryDto> GetPatientScansAsync(string doctorUserId, string patientUserId,
         int page = 1, int pageSize = 10);
 
-    /// <summary>Get a single scan for a patient (requires active consent).</summary>
-    Task<ScanResultDto?> GetPatientScanAsync(string doctorUserId, string patientUserId, Guid scanId);
+    /// <summary>Get a single metadata-only scan for a patient (requires active consent).</summary>
+    Task<DoctorScanResultDto?> GetPatientScanAsync(string doctorUserId, string patientUserId, Guid scanId);
 }

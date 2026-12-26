@@ -22,7 +22,7 @@ export default function PatientScanScreen() {
         <Text style={{ color: Colors.textSecondary }}>{new Date(scan.createdAt).toLocaleString()}</Text>
         <Text style={{ color: Colors.warning }}>{scan.detectionResult}</Text>
         <Text style={{ color: Colors.textSecondary, lineHeight: 24 }}>{scan.aiRecommendation}</Text>
-        <Text style={{ color: Colors.textMuted }}>Clinical change is not assessed in this preview. Photo sharing with clinicians is pending the complete consent-scope review.</Text>
+        <Text style={{ color: Colors.textMuted }}>Clinical change is not assessed in this preview. Photos remain private to the patient; this view shows scan metadata only.</Text>
       </>}
     </ScrollView>
   </SafeAreaView>;

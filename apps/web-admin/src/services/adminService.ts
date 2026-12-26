@@ -4,12 +4,22 @@ import type { ApiResponse, DashboardStats, AuditLog, AdminUser, ScanRecord, Page
 const adminService = {
   // ── Auth ────────────────────────────────────────────────────
   async login(email: string, password: string) {
-    const { data } = await api.post<ApiResponse<{ accessToken: string; user: AdminUser }>>(
-      '/auth/login', { email, password },
+    const { data } = await api.post<ApiResponse<{ expiresAt: string; user: AdminUser }>>(
+      '/auth/web/login', { email, password },
     );
     if (!data.success || !data.data) throw new Error(data.message);
     if (data.data.user.role !== 'Admin') throw new Error('Admin access required.');
     return data.data;
+  },
+
+  async me(): Promise<AdminUser> {
+    const { data } = await api.get<ApiResponse<AdminUser>>('/auth/web/me');
+    if (!data.success || !data.data) throw new Error(data.message);
+    return data.data;
+  },
+
+  async logout(): Promise<void> {
+    await api.post('/auth/web/logout');
   },
 
   // ── Dashboard stats ─────────────────────────────────────────

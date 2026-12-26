@@ -11,4 +11,7 @@ public interface IAuditService
 
     Task<List<AuditLog>> GetLogsAsync(string? userId = null, string? action = null,
         DateTime? from = null, DateTime? to = null, int page = 1, int pageSize = 50);
+
+    Task<int> CountLogsAsync(string? userId = null, string? action = null,
+        DateTime? from = null, DateTime? to = null);
 }

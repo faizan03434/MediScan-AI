@@ -1,6 +1,7 @@
 using MediScan.Core.DTOs.Auth;
 using MediScan.Core.DTOs.Common;
 using MediScan.Core.Interfaces;
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;
@@ -66,6 +67,125 @@ public class AuthController : ControllerBase
                 ipAddress: HttpContext.Connection.RemoteIpAddress?.ToString());
             return Unauthorized(ApiResponse<object>.Fail("Invalid email or password."));
         }
+    }
+
+    // --- Web-admin cookie session endpoints (CSRF-protected by middleware) ---
+    // These are additive. Existing /auth/login, /auth/refresh, /auth/revoke remain
+    // unchanged for mobile and other Bearer-token clients.
+
+    [HttpGet("web/csrf")]
+    [EnableRateLimiting("auth")]
+    public IActionResult WebCsrf([FromServices] IAntiforgery antiforgery)
+    {
+        var tokens = antiforgery.GetAndStoreTokens(HttpContext);
+        return Ok(ApiResponse<object>.Ok(new { csrfToken = tokens.RequestToken }));
+    }
+
+    [HttpPost("web/login")]
+    [EnableRateLimiting("auth")]
+    [ProducesResponseType(typeof(ApiResponse<AuthResponseDto>), 200)]
+    [ProducesResponseType(typeof(ApiResponse<object>), 401)]
+    public async Task<IActionResult> WebLogin([FromBody] LoginDto dto)
+    {
+        try
+        {
+            var result = await _authService.LoginAsync(dto);
+            if (!string.Equals(result.User.Role, "Admin", StringComparison.Ordinal))
+            {
+                // Do not issue browser cookies to non-admin accounts. Revoke the
+                // freshly created refresh token before returning.
+                await _authService.RevokeTokenAsync(result.RefreshToken, result.User.Id);
+                await _audit.LogAsync("Auth.WebLogin", "User", result.User.Id, success: false,
+                    errorMessage: "Admin access required.", ipAddress: HttpContext.Connection.RemoteIpAddress?.ToString());
+                return StatusCode(StatusCodes.Status403Forbidden, ApiResponse<object>.Fail("Admin access required."));
+            }
+            WebAuthCookies.Apply(HttpContext, result.AccessToken, result.RefreshToken);
+            await _audit.LogAsync("Auth.WebLogin", "User", result.User.Id,
+                ipAddress: HttpContext.Connection.RemoteIpAddress?.ToString());
+            // Return user/expiry for UI state; tokens are delivered via HttpOnly cookies.
+            return Ok(ApiResponse<AuthResponseDto>.Ok(new AuthResponseDto
+            {
+                AccessToken = string.Empty,
+                RefreshToken = string.Empty,
+                ExpiresAt = result.ExpiresAt,
+                User = result.User
+            }, "Login successful."));
+        }
+        catch (Exception ex)
+        {
+            await _audit.LogAsync("Auth.WebLogin", "User", success: false, errorMessage: ex.Message,
+                ipAddress: HttpContext.Connection.RemoteIpAddress?.ToString());
+            return Unauthorized(ApiResponse<object>.Fail("Invalid email or password."));
+        }
+    }
+
+    [HttpPost("web/refresh")]
+    [EnableRateLimiting("auth")]
+    public async Task<IActionResult> WebRefresh()
+    {
+        var refreshToken = WebAuthCookies.ReadRefreshToken(HttpContext);
+        if (string.IsNullOrEmpty(refreshToken))
+        {
+            WebAuthCookies.Clear(HttpContext);
+            return Unauthorized(ApiResponse<object>.Fail("Missing refresh token."));
+        }
+
+        try
+        {
+            var result = await _authService.RefreshTokenAsync(refreshToken);
+            WebAuthCookies.Apply(HttpContext, result.AccessToken, result.RefreshToken);
+            return Ok(ApiResponse<AuthResponseDto>.Ok(new AuthResponseDto
+            {
+                AccessToken = string.Empty,
+                RefreshToken = string.Empty,
+                ExpiresAt = result.ExpiresAt,
+                User = result.User
+            }));
+        }
+        catch (Exception ex)
+        {
+            WebAuthCookies.Clear(HttpContext);
+            return Unauthorized(ApiResponse<object>.Fail(ex.Message));
+        }
+    }
+
+    // Deliberately not [Authorize]: a browser must be able to end its session even
+    // after the access token expires. CSRF is enforced by middleware for all
+    // /auth/web/* unsafe requests, and the refresh cookie is revoked when present.
+    [HttpPost("web/logout")]
+    public async Task<IActionResult> WebLogout()
+    {
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var refreshToken = WebAuthCookies.ReadRefreshToken(HttpContext);
+        try
+        {
+            if (!string.IsNullOrEmpty(refreshToken))
+            {
+                if (userId != null)
+                    await _authService.RevokeTokenAsync(refreshToken, userId);
+                else
+                    await _authService.RevokeRefreshTokenAsync(refreshToken);
+            }
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // Malformed refresh cookie: still clear cookies and sign out the browser.
+        }
+        finally
+        {
+            WebAuthCookies.Clear(HttpContext);
+        }
+        await _audit.LogAsync("Auth.WebLogout", "User", userId, userId);
+        return Ok(ApiResponse<object>.Ok(null!, "Signed out."));
+    }
+
+    [HttpGet("web/me")]
+    [Authorize]
+    public async Task<IActionResult> WebMe()
+    {
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier)!;
+        var profile = await _authService.GetProfileAsync(userId);
+        return Ok(ApiResponse<UserProfileDto>.Ok(profile));
     }
 
     /// <summary>Refresh access token using refresh token</summary>

@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using MediScan.Core.Entities;
 
 namespace MediScan.Core.DTOs.Doctor;
 
@@ -64,4 +65,29 @@ public class PatientSummaryDto
     public List<string> AllowedScanTypes { get; set; } = new();
     public DateTime ConsentGrantedAt { get; set; }
     public DateTime? ConsentExpiresAt { get; set; }
+}
+
+// Doctor-facing scan projections are metadata-only: images remain owner-only
+// through /api/v1/media, so these DTOs deliberately omit image URLs/blobs.
+public class DoctorScanResultDto
+{
+    public Guid Id { get; set; }
+    public ScanType ScanType { get; set; }
+    public ScanStatus Status { get; set; }
+    public string? DetectionResult { get; set; }
+    public float? ConfidenceScore { get; set; }
+    public string? DetectionDetails { get; set; }
+    public string? AiRecommendation { get; set; }
+    public string? NextScanRecommendation { get; set; }
+    public DateTime? NextScanDate { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public DateTime? CompletedAt { get; set; }
+}
+
+public class DoctorScanHistoryDto
+{
+    public List<DoctorScanResultDto> Scans { get; set; } = new();
+    public int TotalCount { get; set; }
+    public int Page { get; set; }
+    public int PageSize { get; set; }
 }

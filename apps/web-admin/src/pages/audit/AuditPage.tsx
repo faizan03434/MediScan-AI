@@ -121,7 +121,7 @@ export default function AuditPage() {
       <div>
         <h1 className="text-2xl font-bold text-white">Audit Logs</h1>
         <p className="text-slate-400 text-sm mt-0.5">
-          {data?.totalCount?.toLocaleString() ?? '—'} entries · HIPAA audit trail
+          {data?.totalCount?.toLocaleString() ?? '—'} entries · access audit trail
         </p>
       </div>
 

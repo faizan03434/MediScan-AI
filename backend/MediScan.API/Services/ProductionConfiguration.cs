@@ -23,5 +23,13 @@ public static class ProductionConfiguration
         var hosts = (configuration["AllowedHosts"] ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (hosts.Length == 0 || hosts.Any(host => host.Contains('*') || host.Contains('/') || host.Contains(':')))
             throw new InvalidOperationException("Production requires explicit AllowedHosts names without wildcards.");
+        if (bool.TryParse(configuration["WebAuth:CookieSecure"], out var cookieSecure) && !cookieSecure)
+            throw new InvalidOperationException("Production requires Secure web-auth cookies.");
+        var sameSite = configuration["WebAuth:CookieSameSite"];
+        if (!string.IsNullOrWhiteSpace(sameSite)
+            && !sameSite.Equals("Lax", StringComparison.OrdinalIgnoreCase)
+            && !sameSite.Equals("Strict", StringComparison.OrdinalIgnoreCase)
+            && !sameSite.Equals("None", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Production web-auth cookie SameSite must be Lax, Strict, or None.");
     }
 }

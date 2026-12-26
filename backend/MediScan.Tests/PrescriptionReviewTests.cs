@@ -22,6 +22,8 @@ public class PrescriptionReviewTests
             string? ipAddress = null, string? userAgent = null) => Task.CompletedTask;
         public Task<List<AuditLog>> GetLogsAsync(string? userId = null, string? action = null,
             DateTime? from = null, DateTime? to = null, int page = 1, int pageSize = 50) => Task.FromResult(new List<AuditLog>());
+        public Task<int> CountLogsAsync(string? userId = null, string? action = null,
+            DateTime? from = null, DateTime? to = null) => Task.FromResult(0);
     }
     [Fact]
     public async Task UnconfirmedInputCannotCreateRecord()

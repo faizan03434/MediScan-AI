@@ -79,7 +79,14 @@ try
     })
     .AddJwtBearer(options =>
     {
-        options.Events = new JwtBearerEvents { OnTokenValidated = async context => {
+        options.Events = new JwtBearerEvents {
+            OnMessageReceived = context => {
+                // Web-admin cookie auth: only when no Authorization header is present,
+                // so mobile Bearer clients remain completely unchanged.
+                WebAuthCookies.EnsureAuthorizationFromCookie(context.HttpContext);
+                return Task.CompletedTask;
+            },
+            OnTokenValidated = async context => {
             var userManager = context.HttpContext.RequestServices.GetRequiredService<UserManager<ApplicationUser>>();
             var id = context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
             var user = id == null ? null : await userManager.FindByIdAsync(id);
@@ -100,6 +107,8 @@ try
     });
 
     builder.Services.AddAuthorization();
+    builder.Services.AddAntiforgery(options =>
+        WebAuthCookies.ConfigureAntiforgery(options, builder.Configuration, builder.Environment.IsDevelopment()));
     builder.Services.AddRateLimiter(options => {
         options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
         options.AddPolicy("auth", context => RateLimitPartition.GetFixedWindowLimiter(
@@ -249,7 +258,7 @@ try
         {
             Title = "MediScan AI API",
             Version = "v1",
-            Description = "HIPAA-aware Medical AI Detection API",
+            Description = "Medical AI Detection API (research preview; results are not clinical diagnoses)",
             Contact = new OpenApiContact { Name = "Faizan", Email = "dev@mediscan.ai" }
         });
 
@@ -344,7 +353,29 @@ try
 
     if (!app.Environment.IsDevelopment()) app.UseHttpsRedirection();
     app.UseCors("MediScanPolicy");
+    app.Use(async (context, next) =>
+    {
+        // Web-admin auth responses contain session/profile data or set cookies
+        // and must never be cached by browsers or intermediaries.
+        if (context.Request.Path.StartsWithSegments("/api/v1/auth/web"))
+            context.Response.Headers.CacheControl = "no-store";
+        // CSRF protection for browser cookie-auth flows only.
+        // - Mobile/native clients use Authorization: Bearer and never rely on
+        //   browser cookies, so they are unaffected.
+        // - Web-admin cookie sessions send the CSRF request token in X-CSRF-TOKEN.
+        // - /api/v1/auth/web/* state-changing endpoints are always protected.
+        // Capture before UseAuthentication so cookie->Authorization promotion
+        // cannot hide that the request was cookie-authenticated.
+        WebAuthCsrf.CaptureRequirement(context);
+        await next();
+    });
     app.UseAuthentication();
+    app.Use(async (context, next) =>
+    {
+        // Validate after authentication so antiforgery can bind to the user.
+        if (!await WebAuthCsrf.ValidateAsync(context)) return;
+        await next();
+    });
     app.UseAuthorization();
     app.UseRateLimiter();
     app.MapControllers();

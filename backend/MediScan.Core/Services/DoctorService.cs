@@ -1,6 +1,5 @@
 using System.Text.Json;
 using MediScan.Core.DTOs.Doctor;
-using MediScan.Core.DTOs.Scan;
 using MediScan.Core.Entities;
 using MediScan.Core.Interfaces;
 using Microsoft.AspNetCore.Identity;
@@ -52,14 +51,17 @@ public class DoctorService : IDoctorService
                     ? "A consent request is already pending for this patient."
                     : "You already have active consent from this patient.");
 
+        var allowedScanTypes = ParseRequestedScanTypes(dto.ScanTypes);
+
         var consent = new PatientConsent
         {
             DoctorUserId    = doctorUserId,
             PatientUserId   = patient.Id,
             Status          = ConsentStatus.Pending,
             ConsentMessage  = dto.Message,
-            AllowedScanTypesJson = dto.ScanTypes?.Count > 0
-                ? JsonSerializer.Serialize(dto.ScanTypes) : null,
+            AllowedScanTypesJson = allowedScanTypes == null
+                ? null
+                : JsonSerializer.Serialize(allowedScanTypes.Select(t => t.ToString()).ToList()),
             ExpiresAt       = dto.ExpiryDays.HasValue
                 ? DateTime.UtcNow.AddDays(dto.ExpiryDays.Value) : null,
             RequestedAt     = DateTime.UtcNow,
@@ -165,24 +167,24 @@ public class DoctorService : IDoctorService
         foreach (var consent in activeConsents)
         {
             var patient = consent.Patient!;
-            var lastScan = await _db.ScanRecords
-                .Where(s => s.UserId == patient.Id)
+            var allowedScanTypes = ParseAllowedScanTypes(consent.AllowedScanTypesJson);
+            var scans = _db.ScanRecords.Where(s => s.UserId == patient.Id);
+            if (allowedScanTypes is not null)
+                scans = scans.Where(s => allowedScanTypes.Contains(s.ScanType));
+
+            var lastScan = await scans
                 .OrderByDescending(s => s.CreatedAt)
                 .FirstOrDefaultAsync();
 
-            var totalScans = await _db.ScanRecords
-                .CountAsync(s => s.UserId == patient.Id);
+            var totalScans = await scans.CountAsync();
 
             var age = patient.DateOfBirth.HasValue
                 ? (int)((DateTime.UtcNow - patient.DateOfBirth.Value).TotalDays / 365.25)
                 : (int?)null;
 
-            List<string> allowedTypes = new();
-            if (!string.IsNullOrEmpty(consent.AllowedScanTypesJson))
-            {
-                try { allowedTypes = JsonSerializer.Deserialize<List<string>>(consent.AllowedScanTypesJson) ?? new(); }
-                catch { }
-            }
+            var effectiveAllowedTypes = allowedScanTypes is null
+                ? Enum.GetValues<ScanType>().Select(t => t.ToString()).ToList()
+                : allowedScanTypes.Select(t => t.ToString()).ToList();
 
             result.Add(new PatientSummaryDto
             {
@@ -193,9 +195,11 @@ public class DoctorService : IDoctorService
                 AgeYears        = age,
                 BloodGroup      = patient.BloodGroup,
                 TotalScans      = totalScans,
-                LastScanResult  = lastScan?.DetectionResult,
+                LastScanResult  = lastScan == null
+                    ? null
+                    : ResolveStoredResult(lastScan).DetectionResult,
                 LastScanDate    = lastScan?.CreatedAt,
-                AllowedScanTypes = allowedTypes,
+                AllowedScanTypes = effectiveAllowedTypes,
                 ConsentGrantedAt = consent.RespondedAt ?? consent.RequestedAt,
                 ConsentExpiresAt = consent.ExpiresAt,
             });
@@ -205,12 +209,15 @@ public class DoctorService : IDoctorService
     }
 
     // ── Get patient scans (doctor view) ───────────────────────
-    public async Task<ScanHistoryDto> GetPatientScansAsync(
+    public async Task<DoctorScanHistoryDto> GetPatientScansAsync(
         string doctorUserId, string patientUserId, int page = 1, int pageSize = 10)
     {
-        await VerifyConsentAsync(doctorUserId, patientUserId);
+        var consent = await RequireActiveConsentAsync(doctorUserId, patientUserId);
+        var allowedScanTypes = ParseAllowedScanTypes(consent.AllowedScanTypesJson);
 
         var query = _db.ScanRecords.Where(s => s.UserId == patientUserId);
+        if (allowedScanTypes is not null)
+            query = query.Where(s => allowedScanTypes.Contains(s.ScanType));
         var total = await query.CountAsync();
         var scans = await query
             .OrderByDescending(s => s.CreatedAt)
@@ -218,7 +225,7 @@ public class DoctorService : IDoctorService
             .Take(pageSize)
             .ToListAsync();
 
-        return new ScanHistoryDto
+        return new DoctorScanHistoryDto
         {
             Scans      = scans.Select(MapScanToDto).ToList(),
             TotalCount = total,
@@ -228,17 +235,67 @@ public class DoctorService : IDoctorService
     }
 
     // ── Get single patient scan ───────────────────────────────
-    public async Task<ScanResultDto?> GetPatientScanAsync(
+    public async Task<DoctorScanResultDto?> GetPatientScanAsync(
         string doctorUserId, string patientUserId, Guid scanId)
     {
-        await VerifyConsentAsync(doctorUserId, patientUserId);
-        var scan = await _db.ScanRecords
-            .FirstOrDefaultAsync(s => s.Id == scanId && s.UserId == patientUserId);
+        var consent = await RequireActiveConsentAsync(doctorUserId, patientUserId);
+        var allowedScanTypes = ParseAllowedScanTypes(consent.AllowedScanTypesJson);
+        var query = _db.ScanRecords.Where(s => s.Id == scanId && s.UserId == patientUserId);
+        if (allowedScanTypes is not null)
+            query = query.Where(s => allowedScanTypes.Contains(s.ScanType));
+        var scan = await query.FirstOrDefaultAsync();
         return scan == null ? null : MapScanToDto(scan);
     }
 
     // ── Helpers ───────────────────────────────────────────────
-    private async Task VerifyConsentAsync(string doctorUserId, string patientUserId)
+    private static List<ScanType>? ParseRequestedScanTypes(List<string>? requested)
+    {
+        if (requested == null) return null;
+        if (requested.Count == 0)
+            throw new ArgumentException("Select at least one scan type or omit scanTypes to request all scan types.");
+
+        var allowed = new List<ScanType>();
+        foreach (var value in requested)
+        {
+            if (!TryParseScanTypeName(value, out var scanType))
+                throw new ArgumentException($"Unknown scan type: {value}");
+            if (!allowed.Contains(scanType))
+                allowed.Add(scanType);
+        }
+        return allowed;
+    }
+
+    // Null means unrestricted consent. Any malformed or empty explicit scope
+    // fails closed to no scan types rather than granting all types.
+    private static List<ScanType>? ParseAllowedScanTypes(string? json)
+    {
+        if (json is null) return null;
+        var allowed = new List<ScanType>();
+        try
+        {
+            var values = JsonSerializer.Deserialize<List<string?>>(json);
+            if (values == null) return allowed;
+            foreach (var value in values)
+                if (TryParseScanTypeName(value, out var scanType) && !allowed.Contains(scanType))
+                    allowed.Add(scanType);
+        }
+        catch (JsonException)
+        {
+            // Malformed stored scope must not broaden access.
+        }
+        return allowed;
+    }
+
+    private static bool TryParseScanTypeName(string? value, out ScanType scanType)
+    {
+        scanType = default;
+        if (string.IsNullOrWhiteSpace(value)) return false;
+        return Enum.TryParse(value, ignoreCase: false, out scanType) &&
+            Enum.IsDefined(scanType) &&
+            string.Equals(scanType.ToString(), value, StringComparison.Ordinal);
+    }
+
+    private async Task<PatientConsent> RequireActiveConsentAsync(string doctorUserId, string patientUserId)
     {
         var consent = await _db.PatientConsents
             .FirstOrDefaultAsync(c =>
@@ -255,6 +312,8 @@ public class DoctorService : IDoctorService
         await _audit.LogAsync("Doctor.ViewPatientData", "PatientConsent",
             consent.Id.ToString(), doctorUserId,
             newValues: $"patientId={patientUserId}");
+
+        return consent;
     }
 
     private static ConsentSummaryDto MapToDto(
@@ -276,19 +335,42 @@ public class DoctorService : IDoctorService
         ExpiresAt      = c.ExpiresAt,
     };
 
-    private static ScanResultDto MapScanToDto(ScanRecord s) => new()
+    // Doctor-facing results pass through the same single release-policy gate as
+    // owner views. Stored legacy values are only surfaced when policy-compatible;
+    // otherwise they fail closed to the release abstention result.
+    private static AiInferenceResult ResolveStoredResult(ScanRecord scan)
     {
-        Id                    = s.Id,
-        ScanType              = s.ScanType,
-        Status                = s.Status,
-        ImageUrl              = s.ImageUrl,
-        DetectionResult       = s.DetectionResult,
-        ConfidenceScore       = s.ConfidenceScore,
-        DetectionDetails      = s.DetectionDetails,
-        AiRecommendation      = s.AiRecommendation,
-        NextScanRecommendation = s.NextScanRecommendation,
-        NextScanDate          = s.NextScanDate,
-        CreatedAt             = s.CreatedAt,
-        CompletedAt           = s.CompletedAt,
-    };
+        AiInferenceResult? candidate = null;
+        if (scan.Status == ScanStatus.Completed)
+        {
+            candidate = new AiInferenceResult
+            {
+                DetectionResult = scan.DetectionResult ?? string.Empty,
+                ConfidenceScore = scan.ConfidenceScore ?? 0f,
+                DetectionDetails = scan.DetectionDetails,
+                Recommendation = scan.AiRecommendation,
+                NextScanDays = null,
+            };
+        }
+        return ClinicalScanPolicy.Resolve(candidate, scan.ScanType);
+    }
+
+    private static DoctorScanResultDto MapScanToDto(ScanRecord s)
+    {
+        var result = ResolveStoredResult(s);
+        return new()
+        {
+            Id                     = s.Id,
+            ScanType               = s.ScanType,
+            Status                 = s.Status,
+            DetectionResult        = result.DetectionResult,
+            ConfidenceScore        = result.ConfidenceScore,
+            DetectionDetails       = result.DetectionDetails,
+            AiRecommendation       = result.Recommendation,
+            NextScanRecommendation = null,
+            NextScanDate           = null,
+            CreatedAt              = s.CreatedAt,
+            CompletedAt            = s.CompletedAt,
+        };
+    }
 }

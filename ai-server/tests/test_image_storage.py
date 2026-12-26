@@ -49,8 +49,42 @@ class ImageStorageTests(unittest.TestCase):
             response = client.post('/api/v1/images/normalize', headers=headers, files=photo)
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.headers['cache-control'], 'no-store')
+            self.assertEqual(response.headers['x-content-type-options'], 'nosniff')
+            self.assertEqual(response.headers['content-type'], 'image/png')
             with patch('routers.image_storage.MAX_INPUT', 32):
                 self.assertEqual(client.post('/api/v1/images/normalize', headers=headers, files=photo).status_code, 413)
+
+    def test_mounted_normalize_rejects_bad_type_and_disguised_formats(self):
+        client = TestClient(app)
+        headers = {'Authorization': 'Bearer storage-fixture-key'}
+        gif = io.BytesIO()
+        Image.new('RGB', (4, 4), (20, 80, 130)).save(gif, format='GIF')
+        with patch('utils.auth_utils.get_settings') as settings:
+            settings.return_value.api_key = 'storage-fixture-key'
+            unsupported = client.post('/api/v1/images/normalize', headers=headers,
+                files={'image': ('x.jpg', gif.getvalue(), 'image/gif')})
+            self.assertEqual(unsupported.status_code, 415)
+            disguised = client.post('/api/v1/images/normalize', headers=headers,
+                files={'image': ('x.png', gif.getvalue(), 'image/png')})
+            self.assertEqual(disguised.status_code, 415)
+            corrupt = client.post('/api/v1/images/normalize', headers=headers,
+                files={'image': ('x.png', b'not a private image payload', 'image/png')})
+            self.assertEqual(corrupt.status_code, 400)
+            self.assertEqual(corrupt.json()['detail'], 'Invalid image format.')
+            self.assertNotIn('private', corrupt.text)
+
+    def test_mounted_normalize_enforces_pixel_and_edge_budgets(self):
+        client = TestClient(app)
+        headers = {'Authorization': 'Bearer storage-fixture-key'}
+        photo = {'image': ('x.png', self.private_photo(), 'image/png')}
+        with patch('utils.auth_utils.get_settings') as settings:
+            settings.return_value.api_key = 'storage-fixture-key'
+            with patch('utils.image_utils.MAX_DECODED_PIXELS', 5):
+                response = client.post('/api/v1/images/normalize', headers=headers, files=photo)
+                self.assertEqual(response.status_code, 413)
+            with patch('utils.image_utils.MAX_IMAGE_EDGE', 2):
+                response = client.post('/api/v1/images/normalize', headers=headers, files=photo)
+                self.assertEqual(response.status_code, 413)
 
     def test_image_capacity_is_bounded_and_released_on_error(self):
         async def exercise():

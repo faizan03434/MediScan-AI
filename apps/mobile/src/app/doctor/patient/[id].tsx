@@ -1,4 +1,3 @@
-import ProtectedImage from '../../../components/common/ProtectedImage';
 import React, { useState } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity,
@@ -132,21 +131,13 @@ export default function PatientDetailScreen() {
                   >
                     <Card padding={14} style={{ marginBottom: 10 }}>
                       <View style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start' }}>
-                        {scan.imageUrl ? (
-                          <ProtectedImage
-                            uri={scan.imageUrl}
-                            style={{ width: 50, height: 50, borderRadius: 10 }}
-                            resizeMode="cover"
-                          />
-                        ) : (
-                          <View style={{
-                            width: 50, height: 50, borderRadius: 10,
-                            backgroundColor: `${mod?.color ?? Colors.primary}20`,
-                            alignItems: 'center', justifyContent: 'center',
-                          }}>
-                            <Text style={{ fontSize: 22 }}>{mod?.icon ?? '🔍'}</Text>
-                          </View>
-                        )}
+                        <View style={{
+                          width: 50, height: 50, borderRadius: 10,
+                          backgroundColor: `${mod?.color ?? Colors.primary}20`,
+                          alignItems: 'center', justifyContent: 'center',
+                        }}>
+                          <Text style={{ fontSize: 22 }}>{mod?.icon ?? '🔍'}</Text>
+                        </View>
 
                         <View style={{ flex: 1 }}>
                           <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>

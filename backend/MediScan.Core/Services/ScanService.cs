@@ -70,14 +70,14 @@ public class ScanService : IScanService
                 imageStream.Position = 0;
 
                 // Run AI inference
-                await _aiService.RunInferenceAsync(dto.ScanType, imageStream, contentType);
-                // Enforce the release policy even if an injected/upstream service returns a diagnosis.
-                var aiResult = ClinicalScanPolicy.ForCurrentRelease(dto.ScanType);
+                var aiResult = await _aiService.RunInferenceAsync(dto.ScanType, imageStream, contentType);
+                // Apply the release policy gate exactly once to the upstream result.
+                var policyResult = ClinicalScanPolicy.Resolve(aiResult, dto.ScanType);
 
-                scan.DetectionResult = aiResult.DetectionResult;
+                scan.DetectionResult = policyResult.DetectionResult;
                 scan.ConfidenceScore = null;
-                scan.DetectionDetails = aiResult.DetectionDetails;
-                scan.AiRecommendation = aiResult.Recommendation;
+                scan.DetectionDetails = policyResult.DetectionDetails;
+                scan.AiRecommendation = policyResult.Recommendation;
 
             }
 
@@ -89,6 +89,15 @@ public class ScanService : IScanService
         catch (Exception ex)
         {
             scan.Status = ScanStatus.Failed;
+            // A failed completion write must not leave completion metadata or
+            // unvalidated result fields attached to the failed record.
+            scan.CompletedAt = null;
+            scan.DetectionResult = null;
+            scan.ConfidenceScore = null;
+            scan.DetectionDetails = null;
+            scan.AiRecommendation = null;
+            scan.NextScanRecommendation = null;
+            scan.NextScanDate = null;
             try
             {
                 await _db.SaveChangesAsync();
@@ -200,16 +209,30 @@ public class ScanService : IScanService
 
     private static ScanResultDto MapToDto(ScanRecord scan)
     {
-        var safe = ClinicalScanPolicy.ForCurrentRelease(scan.ScanType);
+        AiInferenceResult? candidate = null;
+        if (scan.Status == ScanStatus.Completed)
+        {
+            candidate = new AiInferenceResult
+            {
+                DetectionResult = scan.DetectionResult ?? string.Empty,
+                ConfidenceScore = scan.ConfidenceScore ?? 0f,
+                DetectionDetails = scan.DetectionDetails,
+                Recommendation = scan.AiRecommendation,
+                NextScanDays = null
+            };
+        }
+        // The release policy gate is applied exactly once when mapping: stored
+        // values are surfaced only if they are policy-compatible.
+        var result = ClinicalScanPolicy.Resolve(candidate, scan.ScanType);
         return new() {
         Id = scan.Id,
         ScanType = scan.ScanType,
         Status = scan.Status,
         ImageUrl = scan.ImageUrl,
-        DetectionResult = scan.Status == ScanStatus.Completed ? safe.DetectionResult : scan.Status == ScanStatus.Failed ? "Photo processing failed" : "Processing photo",
+        DetectionResult = scan.Status == ScanStatus.Completed ? result.DetectionResult : scan.Status == ScanStatus.Failed ? "Photo processing failed" : "Processing photo",
         ConfidenceScore = null,
-        DetectionDetails = safe.DetectionDetails,
-        AiRecommendation = safe.Recommendation,
+        DetectionDetails = result.DetectionDetails,
+        AiRecommendation = result.Recommendation,
         NextScanRecommendation = null,
         NextScanDate = null,
         CreatedAt = scan.CreatedAt,

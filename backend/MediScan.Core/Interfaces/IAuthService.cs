@@ -9,6 +9,7 @@ public interface IAuthService
     Task<AuthResponseDto> IssueTokensAsync(string userId);
     Task<AuthResponseDto> RefreshTokenAsync(string refreshToken);
     Task RevokeTokenAsync(string refreshToken, string userId);
+    Task RevokeRefreshTokenAsync(string refreshToken);
     Task<UserProfileDto> GetProfileAsync(string userId);
     Task<UserProfileDto> UpdateProfileAsync(string userId, UpdateProfileDto dto);
 }

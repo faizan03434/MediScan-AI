@@ -1,7 +1,8 @@
 import ProtectedImage from '../../components/common/ProtectedImage';
 /**
  * Scan Comparison Screen
- * Shows two scans of the same type side-by-side with trend analysis.
+ * Shows two scans of the same type side-by-side and the photo-history
+ * interval. It does not infer a clinical trend or diagnosis.
  * Route: /compare/[scanId]?previousId=xxx
  */
 import React, { useMemo } from 'react';
@@ -41,24 +42,14 @@ export default function CompareScreen() {
 
   const module = SCAN_MODULES.find(m => m.id === currentScan?.scanType);
 
-  // ── Trend analysis ────────────────────────────────────────
-  const trend = useMemo(() => {
+  // ── Photo history interval ────────────────────────────────
+  const daysDiff = useMemo(() => {
     if (!currentScan || !previousScan) return null;
-    const curr = currentScan.confidenceScore ?? 0;
-    const prev = previousScan.confidenceScore ?? 0;
-    const daysDiff = differenceInDays(
+    return differenceInDays(
       new Date(currentScan.createdAt),
       new Date(previousScan.createdAt),
     );
-
-    // Classifier confidence is not a measure of disease severity or recovery.
-    return { trend: 'stable' as const, daysDiff, currScore: curr, prevScore: prev };
   }, [currentScan, previousScan]);
-
-  const trendColor = Colors.warning;
-
-  const trendIcon = '📷';
-  const trendLabel = 'Clinical change not assessed';
 
   if (isLoading) {
     return (
@@ -97,27 +88,29 @@ export default function CompareScreen() {
             <Text style={{ color: Colors.textPrimary, fontSize: 20, fontWeight: '800' }}>
               {module?.title ?? 'Scan'} Comparison
             </Text>
-            <Text style={{ color: Colors.textMuted, fontSize: 13 }}>
-              {trend?.daysDiff} days between scans
-            </Text>
+            {daysDiff !== null && (
+              <Text style={{ color: Colors.textMuted, fontSize: 13 }}>
+                {daysDiff} days between scans
+              </Text>
+            )}
           </View>
         </View>
 
-        {/* Trend banner */}
-        {trend && (
+        {/* Photo-history notice: no clinical trend is inferred */}
+        {daysDiff !== null && (
           <View style={{
-            backgroundColor: `${trendColor}15`,
+            backgroundColor: `${Colors.warning}15`,
             borderRadius: 16, padding: 16, marginBottom: 20,
-            borderWidth: 1.5, borderColor: `${trendColor}40`,
+            borderWidth: 1.5, borderColor: `${Colors.warning}40`,
             flexDirection: 'row', alignItems: 'center', gap: 12,
           }}>
-            <Text style={{ fontSize: 32 }}>{trendIcon}</Text>
+            <Text style={{ fontSize: 32 }}>📷</Text>
             <View style={{ flex: 1 }}>
-              <Text style={{ color: trendColor, fontWeight: '800', fontSize: 16 }}>
-                {trendLabel}
+              <Text style={{ color: Colors.warning, fontWeight: '800', fontSize: 16 }}>
+                Clinical change not assessed
               </Text>
               <Text style={{ color: Colors.textSecondary, fontSize: 13, marginTop: 2 }}>
-                Model output difference (not recovery): {((trend.currScore - trend.prevScore) * 100).toFixed(1)}% over {trend.daysDiff} days
+                This research preview stores photo history only. It does not measure disease change or recovery.
               </Text>
             </View>
           </View>
@@ -192,15 +185,18 @@ export default function CompareScreen() {
             curr={currentScan.detectionResult ?? '—'}
           />
 
-          {/* Confidence row */}
-          {previousScan.confidenceScore != null && currentScan.confidenceScore != null && (
-            <CompareRow
-              label="Confidence"
-              prev={`${(previousScan.confidenceScore * 100).toFixed(0)}%`}
-              curr={`${(currentScan.confidenceScore * 100).toFixed(0)}%`}
-              highlight={trend?.trend}
-            />
-          )}
+          {/* Confidence row: only for an explicitly available, non-sentinel value.
+              The release policy uses 0/null as "not validated"; never show it as a % */}
+          {previousScan.confidenceScore != null &&
+            currentScan.confidenceScore != null &&
+            previousScan.confidenceScore > 0 &&
+            currentScan.confidenceScore > 0 && (
+              <CompareRow
+                label="Confidence"
+                prev={`${(previousScan.confidenceScore * 100).toFixed(0)}%`}
+                curr={`${(currentScan.confidenceScore * 100).toFixed(0)}%`}
+              />
+            )}
 
           {/* Status row */}
           <CompareRow
@@ -250,7 +246,7 @@ export default function CompareScreen() {
           padding: 12, marginBottom: 20, borderWidth: 1, borderColor: `${Colors.warning}30`,
         }}>
           <Text style={{ color: Colors.warning, fontSize: 11, lineHeight: 17 }}>
-            ⚕️ AI comparison is for trend monitoring only. Consult a doctor for medical decisions.
+            ⚕️ Research preview only. This page does not assess disease change or provide a diagnosis. Consult a licensed clinician for medical decisions.
           </Text>
         </View>
 
@@ -273,16 +269,12 @@ export default function CompareScreen() {
 
 // ── Helper component ──────────────────────────────────────────
 function CompareRow({
-  label, prev, curr, highlight,
+  label, prev, curr,
 }: {
   label: string;
   prev: string;
   curr: string;
-  highlight?: 'improved' | 'worsened' | 'stable';
 }) {
-  const currColor = highlight === 'improved' ? Colors.success :
-                    highlight === 'worsened' ? Colors.danger : Colors.textPrimary;
-
   return (
     <View style={{
       flexDirection: 'row', paddingVertical: 10,
@@ -298,7 +290,7 @@ function CompareRow({
         </Text>
       </View>
       <View style={{ flex: 1, paddingHorizontal: 4 }}>
-        <Text style={{ color: currColor, fontSize: 12, fontWeight: '700', textAlign: 'center' }} numberOfLines={2}>
+        <Text style={{ color: Colors.textPrimary, fontSize: 12, fontWeight: '700', textAlign: 'center' }} numberOfLines={2}>
           {curr}
         </Text>
       </View>
