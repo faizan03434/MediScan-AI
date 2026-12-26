@@ -59,8 +59,13 @@ api.interceptors.response.use(
       try {
         if (!refreshPromise) {
           refreshPromise = (async () => {
+            // The cached CSRF token may be bound to an identity whose access
+            // cookie has expired. Refresh the token pair as the current
+            // (anonymous) identity, then clear it after rotation.
+            clearCsrfToken();
             await getCsrfToken();
             await api.post('/auth/web/refresh');
+            clearCsrfToken();
           })().finally(() => { refreshPromise = null; });
         }
         await refreshPromise;

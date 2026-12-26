@@ -355,6 +355,10 @@ try
     app.UseCors("MediScanPolicy");
     app.Use(async (context, next) =>
     {
+        // Web-admin auth responses contain session/profile data or set cookies
+        // and must never be cached by browsers or intermediaries.
+        if (context.Request.Path.StartsWithSegments("/api/v1/auth/web"))
+            context.Response.Headers.CacheControl = "no-store";
         // CSRF protection for browser cookie-auth flows only.
         // - Mobile/native clients use Authorization: Bearer and never rely on
         //   browser cookies, so they are unaffected.

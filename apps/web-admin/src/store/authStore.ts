@@ -22,6 +22,9 @@ const useAuthStore = create<AuthState>((set) => ({
     try {
       await getCsrfToken();
       const result = await adminService.login(email, password);
+      // Antiforgery tokens are bound to the authenticated identity. Drop the
+      // pre-login token so the next unsafe request fetches a fresh one.
+      clearCsrfToken();
       set({ user: result.user, isAuthenticated: true, isLoading: false });
     } catch (error) {
       set({ isLoading: false });
@@ -31,6 +34,9 @@ const useAuthStore = create<AuthState>((set) => ({
 
   logout: async () => {
     try {
+      // Fetch a token for the current identity (anonymous if the access cookie
+      // has expired) before the CSRF-protected logout request.
+      clearCsrfToken();
       await adminService.logout();
     } catch {
       // Local state is still cleared so the user is not stuck.
