@@ -345,22 +345,49 @@ public sealed class WebAuthFullHostIntegrationTests
                 RedirectStandardError = true,
                 CreateNoWindow = true,
             };
-            psi.ArgumentList.Add(FindApiDll());
+            var apiDll = FindApiDll();
+            psi.ArgumentList.Add(apiDll);
             psi.ArgumentList.Add(argument);
             ApplyEnvironment(psi);
             using var process = new Process { StartInfo = psi };
             if (!process.Start()) throw new InvalidOperationException("Failed to start API maintenance step.");
-            var stdout = process.StandardOutput.ReadToEndAsync();
-            var stderr = process.StandardError.ReadToEndAsync();
+            var stdoutTask = process.StandardOutput.ReadToEndAsync();
+            var stderrTask = process.StandardError.ReadToEndAsync();
             if (!process.WaitForExit(60_000))
             {
                 try { process.Kill(entireProcessTree: true); } catch { }
-                throw new InvalidOperationException($"API maintenance step {argument} timed out.");
+                throw new InvalidOperationException($"API maintenance step {argument} timed out. exe='dotnet' args='{Redact(apiDll)} {Redact(argument)}' cwd='{Redact(TempRoot)}'");
             }
-            _ = stdout.GetAwaiter().GetResult();
-            _ = stderr.GetAwaiter().GetResult();
+
+            var stdout = stdoutTask.GetAwaiter().GetResult();
+            var stderr = stderrTask.GetAwaiter().GetResult();
             if (process.ExitCode != 0)
-                throw new InvalidOperationException($"API maintenance step {argument} exited with code {process.ExitCode}.");
+            {
+                throw new InvalidOperationException(
+                    $"API maintenance step {argument} exited with code {process.ExitCode}. " +
+                    $"exe='dotnet' args='{Redact(apiDll)} {Redact(argument)}' cwd='{Redact(TempRoot)}' " +
+                    $"stdout='{RedactForDiagnostic(stdout)}' stderr='{RedactForDiagnostic(stderr)}'");
+            }
+        }
+
+        private string Redact(string? value)
+        {
+            if (string.IsNullOrEmpty(value)) return string.Empty;
+            string redacted = value;
+            string[] secrets;
+            lock (_sensitiveLock) secrets = _sensitive.ToArray();
+            foreach (var secret in secrets)
+                redacted = redacted.Replace(secret, "[redacted]", StringComparison.Ordinal);
+            redacted = System.Text.RegularExpressions.Regex.Replace(redacted, @"(?i)(Data Source\s*=\s*)([^;""'\r\n]+)", "$1[redacted]");
+            redacted = System.Text.RegularExpressions.Regex.Replace(redacted, @"(?i)(Password\s*=\s*)([^;""'\r\n]+)", "$1[redacted]");
+            return redacted;
+        }
+
+        private string RedactForDiagnostic(string? value)
+        {
+            var redacted = Redact(value);
+            if (redacted.Length <= 4000) return redacted;
+            return redacted[^4000..];
         }
 
         private async Task WaitForReadyAsync(Process process, TimeSpan timeout)
