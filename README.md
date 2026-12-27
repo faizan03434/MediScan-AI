@@ -1,335 +1,297 @@
-﻿# MediScan AI
+﻿<div align="center">
 
-MediScan AI is a final-year, research-stage health screening project that combines a mobile capture app, a .NET API, a FastAPI AI service, and a web admin dashboard. The repository explores photo-based screening workflows for **skin conditions**, **anaemia indicators**, and **wound assessment/measurement support**, alongside medication reference and account-management features.
+# MediScan AI
 
-> **Research and development preview only.** MediScan AI is not production-ready and does not provide medical diagnoses. Clinical inference is intentionally disabled in the current application flow (`clinical_approved=false` in research model status; scan results return an inconclusive research outcome). Do not use this system for clinical decision-making.
+**AI-Powered Multi-Disease Health Screening Application**
 
-## Project purpose
+*Artificial Intelligence Lab Final Project · Session 2025–2028*<br/>
+*Department of Computer Science · University of Engineering and Technology*
 
-The project aims to prototype an end-to-end, privacy-aware screening workflow:
+![Status: research preview](https://img.shields.io/badge/status-research_preview-0f766e?style=flat-square)
+![Clinical validation: not established](https://img.shields.io/badge/clinical_validation-not_established-b91c1c?style=flat-square)
+![Clinical inference: disabled](https://img.shields.io/badge/clinical_inference-disabled-475569?style=flat-square)
 
-- Capture or upload a guided image from a mobile device.
-- Send the image through a controlled backend pipeline.
-- Run research-stage AI preprocessing/inference services behind an internal API.
-- Store scan history, consent, and audit-related records with role-based access controls.
-- Provide an admin interface for operational oversight.
+[The problem](#the-problem) · [Three AI modules](#three-ai-modules) · [How it works](#how-mediscan-works) · [Architecture](#system-architecture) · [Research](#research-status-and-experimental-work) · [Quick start](#quick-start) · [Documentation](#documentation)
 
-The goal is to demonstrate software engineering, secure application design, and responsible AI research practices for a university project. It is not a validated medical device or clinical deployment.
+</div>
 
-## Screening modules (project scope)
+> [!CAUTION]
+> **Research and development preview — not for clinical use.** MediScan AI is not a medical device and has no clinical, legal, or privacy approval. Clinical inference is disabled in the current application: scans return an inconclusive research-preview outcome and must not be used for diagnosis, treatment, or triage decisions.
 
-| Module | Intended scope | Current application status |
-|---|---|---|
-| Skin screening | Research support for skin-condition screening workflows. Proposal planning used a five-class skin task; SCIN research experiments use a separate 40-label weighted-differential setup (see [AI research](docs/AI_RESEARCH.md)). | Capture/upload workflow exists; clinical diagnosis is disabled and scan outputs are inconclusive. |
-| Anaemia screening | Eye/nail pallor / anaemia-related screening research. | Capture/upload workflow exists; clinical diagnosis is disabled. |
-| Wound assessment & measurement | Wound image capture and research-stage wound assessment/measurement support. | Capture/upload workflow exists; clinical diagnosis is disabled. |
+MediScan AI is an academic engineering project exploring how a mobile-first screening workflow can connect guided image capture, a controlled .NET gateway, and research-stage computer vision for **skin conditions**, **anaemia**, and **wound assessment**. The repository contains a working multi-surface application prototype, research training and evaluation code, and aggregate research artifacts. **The proposal vision, the application prototype, and the research experiments are deliberately kept separate.**
 
-The mobile/API also contains additional research-preview capture routes (e.g., posture, eye, tongue, retina/fundus upload) and medication/document workflows. These are not clinically validated.
+## The problem
 
-## Main features
+Photo-based health tools are most useful when they make uncertainty visible instead of pretending every image has an answer. MediScan AI explores that idea for three screening areas:
 
-### Mobile app (Expo / React Native)
-- Email registration/login, OTP verification, password reset, and Google sign-in/link flows (when configured).
-- Guided camera capture and saved-photo upload with review before submit.
-- Scan history, scan detail, comparison, and profile/account flows.
-- Medication search/barcode lookup, medication history, prescription/document OCR review and confirmation.
-- Doctor/patient consent workflow screens.
-- Account data export, activity, deletion request/status, and session revocation.
+- **Skin conditions** are visually varied and easy to confuse. A responsible tool needs to distinguish serious pigmented lesions from benign look-alikes and eczema, include explicit benign and inflammatory classes, and abstain when an image is out of scope or the model is uncertain.
+- **Anaemia** is normally assessed with blood tests. Lower-eyelid conjunctival pallor is a potential non-invasive visual cue, but lighting, camera colour response, and individual differences make it a research question — not a replacement for haemoglobin testing.
+- **Wound care** benefits from consistent photographic tracking, but staging healing and measuring area in cm² require reliable segmentation, scale calibration, longitudinal labels, and clinician review.
 
-### Backend API (ASP.NET Core / .NET 9)
-- JWT authentication for mobile/API clients.
-- Cookie + CSRF web session flow for the web admin (`/api/v1/auth/web/*`).
-- Scan upload, scan history/detail/compare/delete endpoints.
-- Internal AI-server integration for image normalization, preview, capture guidance, and OCR.
-- Doctor consent and patient-scan access boundaries.
-- Admin user/scan/audit endpoints.
-- Account export, account activity, and account deletion flows.
-- Health/readiness endpoints.
+The engineering challenge is broader than model training: **consent, identity, secure image handling, auditability, and a fail-closed product boundary** must exist before any model output could safely be considered. MediScan AI prototypes that full path while keeping clinical claims off.
 
-### AI server (FastAPI / Python)
-- Internal image normalization (`/api/v1/images/normalize`).
-- Screening preview endpoint (`/api/v1/detect/{module}`) used by the backend.
-- Research skin triage endpoint (`/api/v1/research/skin/triage`).
-- Capture guidance endpoint (`/api/v1/capture/{module}`).
-- Offline document OCR endpoint (`/api/v1/documents/ocr`).
-- Model/status and health endpoints.
+## Three AI modules
 
-### Web admin (React / Vite)
-- Admin login using web cookie session.
-- Dashboard, users, scans, and audit pages.
-- Uses backend `/api/v1` endpoints with credentials and CSRF handling.
+The proposal describes the intended clinical research programme. The repository implements the surrounding application workflow and separate research experiments; it does **not** implement the proposal's clinical models end to end. The proposal uses the spelling **anaemia**; code identifiers and model cards use `anemia` / `Anemia`.
+
+### Skin screening
+
+- **Proposal direction:** a five-class taxonomy — **Melanoma, Basal cell carcinoma (BCC), Benign keratosis (BKL), Melanocytic nevus (NV), Eczema**. Benign and eczema classes are explicit so harmless or inflammatory lesions are not forced into malignant categories.
+- **Proposed method:** skin-region detection (YOLOv8n where used), an **EfficientNet-B3** principal classifier, and **MobileNetV3-Large** and **ResNet-50** baselines. HAM10000 is intended only for intermediate fine-tuning/external evaluation on compatible pigmented-lesion classes — **not** as an eczema source. Low-confidence predictions should be inconclusive.
+- **What exists today:** a skin capture/upload workflow whose result is the fixed inconclusive research preview. Research code instead explores **4-class and 6-class SkinDisNet-family** models and a separate **SCIN 40-label weighted-differential** multi-label task. Those use different taxonomies and metrics from the proposal's five-class classifier; no proposal five-class model or YOLOv8n skin-region detector is wired into the live scan flow.
+
+### Anaemia screening
+
+- **Proposal direction:** binary **Anaemic / Normal** screening from lower-eyelid conjunctival pallor, with proposed eyelid-region localisation, **EfficientNet-B4**, and colour/pallor analysis. Any clinical use would require haemoglobin-based validation.
+- **What exists today:** an anaemia capture/upload workflow whose result is the fixed inconclusive research preview. A separate research card, `anemia-hybrid-v1`, combines frozen ConvNeXt-Tiny features, PCA(32), conjunctival colour features, and logistic regression on CP-AnemiC conjunctival images. It is not the proposed eyelid-localisation/EfficientNet-B4 pipeline, uses an image-level research split because patient identifiers are unavailable, and has no clinical validation.
+
+### Wound assessment
+
+- **Proposal direction:** five healing stages — **Fresh, Granulating, Infected, Chronic, Healed** — with wound detection/analysis, proposed segmentation/OpenCV measurement, reference-coin calibration for approximate wound area in **cm²**, and **EfficientNet-B3**.
+- **What exists today:** a wound capture/upload workflow whose result is the fixed inconclusive research preview. Research explores **binary wound segmentation** with a U-Net on provider masks. There is no five-stage classifier, coin detection/calibration, cm² measurement, or clinical wound assessment in the application.
+
+Additional preview workflows for posture, external eye, tongue, and retina/fundus exist in the app and research notes. They are outside the three-module proposal scope and are not clinically validated.
+
+## How MediScan works
+
+A scan is treated as a **photo record and research preview**, not a diagnosis. The live path validates the request, normalises the image, calls an internal preview endpoint, routes the response through the fail-closed `ClinicalScanPolicy` gate, then stores the safe result and audit trail.
+
+```mermaid
+flowchart TD
+    A["User selects a scan workflow<br/>in the mobile app"] --> B["Guided camera capture or gallery upload<br/>review and consent"]
+    B --> C["POST /api/v1/scan<br/>JWT auth, validation, rate limits"]
+    C --> D["Sanitised image handling<br/>allowlist, size bounds, normalisation"]
+    D --> E["Internal FastAPI endpoint<br/>/api/v1/detect/{module}"]
+    E --> F{"Validated response is<br/>policy-compatible?"}
+    F -->|"Yes"| G["Keep validated research-preview result"]
+    F -->|"No — malformed or claims approval"| H["Fail closed to release policy"]
+    G --> I["Inconclusive outcome<br/>confidence unavailable, no next-scan guidance"]
+    H --> I
+    I --> J["Persist scan record and audit event"]
+    J --> K["History, detail and comparison<br/>owner-scoped media"]
+
+    R["Offline research training and evaluation"] -.->|"not wired to live scans"| S["Research model cards and reports<br/>clinical_approved=false"]
+```
+
+- **No clinical classification is shown.** The current preview response is fixed at `"Inconclusive — clinical model not validated"` with no diagnostic claim.
+- **The research path is offline.** Training/evaluation scripts and model cards do not feed the live scan response.
+- **Optional GPT-4o recommendations are gated off.** `RecommendationService` exists behind `Recommendation:Enabled` (disabled by default), has no current scan endpoint caller, and is intended only for non-diagnostic guidance.
 
 ## System architecture
 
-```text
-Mobile app (Expo) / Web Admin (React)
-        | HTTPS (JWT for mobile, cookie+CSRF for web admin)
-        v
-ASP.NET Core API (.NET 9)  ---------------------> PostgreSQL / SQLite
-        |                                          (EF Core)
-        | internal HTTP + API key (X-API-Key / Bearer as implemented)
-        v
-FastAPI AI Server (Python 3.11)
-        |
-        +--> image normalization / OCR / capture guidance / model status
-        +--> research model artifacts (local, not committed)
+```mermaid
+flowchart TB
+    subgraph Clients["Clients"]
+        Mobile["Mobile app<br/>Expo / React Native<br/>JWT bearer + refresh"]
+        Admin["Web admin<br/>React / Vite<br/>HttpOnly cookie session + CSRF"]
+    end
+
+    subgraph Gateway["ASP.NET Core .NET 9 API — public gateway"]
+        API["REST API /api/v1"]
+        Controls["Identity, RBAC, doctor consent,<br/>account data / deletion, audit"]
+        Policy["ClinicalScanPolicy<br/>single fail-closed gate"]
+        Rec["RecommendationService<br/>optional GPT-4o layer"]:::optional
+    end
+
+    subgraph Storage["Data and storage"]
+        DB[("SQLite (dev default)<br/>PostgreSQL (supported)")]
+        Media["Owner-scoped image storage<br/>local or optional Azure Blob"]
+        Audit["Audit and operational records"]
+    end
+
+    subgraph AI["Internal AI server — FastAPI"]
+        Normalize["Image normalisation"]
+        Preview["Research-preview detect endpoints<br/>fixed inconclusive result"]
+        Support["Capture guidance · local OCR<br/>model readiness status"]
+        SkinTriage["Research skin triage endpoint<br/>not called by scan flow"]:::optional
+    end
+
+    Research["Offline research pipeline<br/>training, evaluation, aggregate model cards"]:::research
+
+    Mobile -->|"HTTPS · JWT"| API
+    Admin -->|"HTTPS · cookie + CSRF"| API
+    API --- Controls
+    API --- Policy
+    API --- Rec
+    API --> DB
+    API --> Audit
+    API --> Media
+    API -->|"internal HTTP + API key"| Normalize
+    API -->|"internal HTTP + API key"| Preview
+    API -->|"internal HTTP + API key"| Support
+    Preview --> Policy
+    SkinTriage -.-> Research
+    Rec -.->|"disabled by default; no production caller"| OpenAI["Azure OpenAI GPT-4o"]:::optional
+    Media -.->|"optional cloud backend"| Blob["Azure Blob Storage"]:::optional
+
+    classDef optional fill:#f8fafc,stroke:#94a3b8,stroke-dasharray: 5 5,color:#475569;
+    classDef research fill:#f5f3ff,stroke:#8b5cf6,stroke-dasharray: 5 5,color:#4c1d95;
 ```
 
-The backend is the public application gateway. The AI server is intended to be internal; in Docker Compose it is bound to host loopback (`127.0.0.1:8000`) and is also reachable by the API container on the internal Docker network.
+The .NET API is the only public application gateway. The FastAPI service is internal and API-key protected; in Docker Compose it is published only on host loopback (`127.0.0.1:8000`). Direct local API runs default to SQLite, while Compose uses PostgreSQL 16. Optional Azure Blob and Azure OpenAI settings are configuration-gated; the GPT-4o recommendation layer is disabled by default. Research training, evaluation, and the separate research skin-triage endpoint are not part of the live diagnostic path.
 
 ## Technology stack
 
-- **Mobile:** Expo ~54, React Native 0.81, TypeScript, Expo Router, Axios, TanStack Query, Zustand.
-- **Web admin:** React 18, Vite 6, TypeScript, Tailwind CSS, Axios, TanStack Query.
-- **Backend:** ASP.NET Core (.NET 9), EF Core, Identity/JWT, Serilog, Swagger (development).
-- **AI server:** FastAPI, Uvicorn, Pydantic, Pillow/OpenCV/NumPy, PyTorch/torchvision (for research/training environments as needed).
-- **Data/storage:** SQLite for local development default; PostgreSQL supported; local file storage fallback; optional Azure Blob configuration.
-- **CI:** GitHub Actions for backend, AI server, mobile, web admin, security scan, and selected research/security checks.
+- **Mobile app:** Expo ~54, React Native 0.81, React 19, TypeScript, Expo Router, TanStack Query, Zustand, Axios, Expo Camera and SecureStore.
+- **Web admin:** React 18, Vite 6, TypeScript, Tailwind CSS 3, React Router, TanStack Query, Axios, Recharts.
+- **Backend API:** .NET 9 / ASP.NET Core, Entity Framework Core 9, ASP.NET Identity, JWT bearer authentication, Serilog, Swashbuckle; SQLite and PostgreSQL providers.
+- **AI server:** FastAPI, Uvicorn, Pydantic, Pillow, OpenCV, NumPy, scikit-learn, PyTorch/torchvision, timm, Ultralytics (YOLOv8), and local OCR (EasyOCR or Windows OCR fallback).
+- **Storage and local stack:** SQLite (direct local default), PostgreSQL 16, local file-storage fallback, optional Azure Blob Storage, Docker Compose.
+- **Checks:** xUnit backend tests, Python `unittest` and Ruff, TypeScript/ESLint mobile checks, web-admin type/build checks, and GitHub Actions workflow definitions for component and security/research checks.
 
-## Repository structure
+## Model development, evaluation, and proposal targets
 
-```text
-.
-├── apps/
-│   ├── mobile/                 # Expo React Native app
-│   └── web-admin/              # React/Vite admin dashboard
-├── ai-server/                  # FastAPI AI service, tests, training/research code
-├── backend/                    # .NET solution (API/Core/Infra/Tests/etc.)
-├── docs/                       # Project documentation and research reports
-├── infrastructure/             # Compose/init scripts, preview helpers
-├── research_audit/             # Audit/report artifacts
-├── docker-compose.yml          # Local multi-service stack
-├── docker-compose.dev.yml      # Dev compose variant
-└── .env.example                # Root compose environment template
-```
+> [!IMPORTANT]
+> The targets below are **proposal targets, not achieved results**. None is established by the supplied evidence, and none authorises clinical deployment.
 
-## Prerequisites
+- **Skin screening — proposal target: ≥85% accuracy (not established).** Proposed work: five-class skin taxonomy; skin-region detection with YOLOv8n where used; EfficientNet-B3 as principal classifier; MobileNetV3-Large and ResNet-50 baselines; HAM10000 only for compatible pigmented-lesion classes, not eczema; confidence-based inconclusive handling.
+- **Anaemia screening — proposal target: ≥85% accuracy (not established).** Proposed work: binary Anaemic / Normal screening from lower-eyelid conjunctival pallor; proposed eyelid-region localisation; EfficientNet-B4 with colour/pallor analysis; clinical validation against haemoglobin measurements.
+- **Wound assessment — proposal target: ≥80% wound-stage accuracy (not established).** Proposed work: five healing stages; wound detection/analysis; segmentation/OpenCV measurement; reference-coin calibration for approximate wound area in cm²; EfficientNet-B3.
 
-For local development (based on repository configuration):
+How research is actually evaluated in this repository:
 
-- **.NET SDK 9.0+** (and .NET 9 runtime; projects target `net9.0`).
-- **Node.js 20+** (CI uses Node 22).
-- **Python 3.11** for the AI server (matches Docker/CI pins).
-- **Docker Desktop** (optional; required for Docker Compose/Postgres/Redis workflow).
-- Git.
+- **Leakage-aware splits and provenance:** patient-group splits are used where group identity is usable (6-class SkinDisNet-family research); image-level splits are used where patient identifiers are unavailable (anaemia) and are labelled as such. Deduplication, split provenance, and hashes are recorded in tracked research cards/reports.
+- **Task-appropriate metrics:** classification research reports balanced accuracy, ordinary accuracy, per-class precision/recall/F1, confusion matrices, and ROC AUC where relevant. Segmentation reports Dice and IoU. Calibration, test-time augmentation, and selective abstention are research topics, not evidence of clinical safety.
+- **SCIN reporting rule:** SCIN weighted-differential research uses **Average Precision (AP) per label and macro mAP**; these are ranking metrics for a multi-label task, **not classification accuracy**. ML-4 or similar SCIN benchmark numbers must never be presented as five-class accuracy.
+- **What must happen before clinical claims:** task-specific labels, verified patient identity, an untouched external cohort (including appropriate local/site/device data), clinician review, calibration and subgroup/uncertainty analysis, and legal/privacy approval. The proposal targets are **not met** by the current research evidence.
 
-> Windows note: the AI integration tests expect a Python executable. The test fixture checks `MEDISCAN_AI_PYTHON` first, then `ai-server/.venv/Scripts/python.exe` on Windows or `ai-server/.venv/bin/python` on Linux/macOS.
+## Research status and experimental work
 
-## Local development setup
+The repository includes research code, aggregate model cards, and reports. Results below are **internal research observations**, not product accuracy, clinical accuracy, or evidence for the proposal targets. See [AI research](docs/AI_RESEARCH.md), [training update](docs/TRAINING_UPDATE_2026_10_25.md), and [implementation status](docs/IMPLEMENTATION_STATUS.md).
 
-### 1. Clone
+### Skin research
 
-```bash
-git clone https://github.com/faizan03434/MediScan-AI.git
-cd MediScan-AI
-```
+- **6-class SkinDisNet-family (`skindisnet-multimodal-v1`):** ConvNeXt-Tiny image features plus a metadata MLP, patient-group split. Tracked internal held-out test: **46.21% balanced accuracy**, **55.51% ordinary accuracy** (validation balanced accuracy 44.07%). There is no external clinical validation; patient-ID semantics and source permissions remain unresolved, including the SkinDisNet CC BY-NC 4.0 noncommercial restriction.
+- **4-class SkinDisNet-family ensemble:** the tracked `skin-4class-ensemble-65-35` card reports a logit-adjusted held-out test of **60.79% balanced accuracy** and **71.81% ordinary accuracy**. Its classes are Dermatitis/Eczema, Scabies, Seborrheic Dermatitis, and Tinea Corporis — not the proposal's five classes, and not directly comparable to the 6-class result.
+- **SCIN weighted-differential:** a separate **40-label multi-label** research formulation, evaluated with AP/mAP rather than classification accuracy. A separate 3-class SCIN subset expansion (Acne, Eczema, Tinea) has 154 images (137 train / 8 validation / 9 test); eight validation and nine test cases are far too few for clinical conclusions.
 
-### 2. Configure environment (safe local defaults)
+### Anaemia research
 
-- Root compose variables: copy `.env.example` to `.env` only if you want to override Docker Compose defaults.
-- Backend API: `backend/MediScan.API/appsettings.json` contains development-only defaults. For local secrets/overrides use environment variables or a local `.env`/`appsettings.Local.json` as supported by the codebase (do not commit secrets).
-- AI server: copy `ai-server/.env.example` to `ai-server/.env` if needed.
-- Mobile: create `apps/mobile/.env` / `.env.local` only for local values such as `EXPO_PUBLIC_API_URL` or Google client IDs.
+- **`anemia-hybrid-v1`:** frozen ConvNeXt-Tiny features + PCA(32) + conjunctival colour features + logistic regression. Internal **image-level** CP-AnemiC conjunctival test (53 images): **69.94% balanced accuracy**, **67.92% ordinary accuracy**, anaemic recall 81.82%, specificity 58.06%, ROC AUC 0.7566; validation balanced accuracy 59.70%.
+- **Boundary:** patient identifiers are unavailable, so the split is not patient-independent. The source is a paediatric Ghana cohort under academic-use terms; there is no external test, no clinical haemoglobin/ground-truth review, and no clinical approval.
 
-Do not commit real credentials, tokens, patient data, or private keys.
+### Wound research
 
-### 3. Start with Docker Compose (optional)
+- **Binary segmentation U-Net:** latest original-mask **validation Dice 0.6983** and **IoU 0.5775** on 109 validation masks. Provider test masks are unavailable and patient identity is unverified.
+- **Boundary:** this is mask-overlap research, not five-stage healing classification and not coin-calibrated area in cm². Dice and IoU are not classification accuracy.
+
+### Other exploratory work
+
+Separate exploratory notes cover posture, external-eye/conjunctivitis, retina/fundus, tongue, and nail/haemoglobin research. None is clinically validated; several remain blocked on label availability, permissions, or patient mapping.
+
+**Bottom line:** all governance flags remain `clinical_approved=false`, `legal_approved=false`, `privacy_approved=false`, and `training_authorized=false`; model cards also record `commercial_release_allowed=false`. No proposal target has been shown achieved, and clinical inference remains disabled.
+
+## Application features
+
+### Mobile app (Expo / React Native)
+
+- **Accounts and access:** email registration/login, email verification codes for registration/password reset/account deletion, Google sign-in/linking when configured, secure token storage, token refresh, and sign-out.
+- **Screening workflows:** guided camera capture or gallery upload, review before submit, consent, and history for seven preview types — skin, anaemia, wound, posture, external eye, tongue, and retina/fundus (fundus is upload-only).
+- **Scan records:** recent scans, history/detail, comparison, and fixed **inconclusive research-preview results** with no diagnostic output.
+- **Privacy and account controls:** onboarding consent, privacy information, profile editing, account activity, JSON data export, sign-out on all devices, and account deletion with status receipt.
+- **Doctor collaboration:** request, grant, deny, and revoke patient consent; consenting doctors view scan metadata, not image bytes.
+- **Medication helpers:** medication records and confirmed medicine-name lookup, plus local printed-English OCR with editable review and explicit confirmation. OCR does not verify prescriptions or handwriting.
+
+### Web admin (React / Vite)
+
+- Admin-only sign-in through backend web session endpoints using **HttpOnly cookies + CSRF protection**, with session refresh and logout.
+- Dashboard overview, user management, scan review, and audit history.
+
+### Backend and AI services
+
+- **.NET API:** JWT auth and refresh rotation for mobile, cookie/CSRF web auth, RBAC, doctor consent boundaries, upload validation and sanitisation, scan orchestration and persistence, owner-scoped media, admin/audit endpoints, account export/activity/deletion flows, and health/readiness endpoints.
+- **FastAPI service:** API-key-protected image normalisation, research-preview detect endpoints, capture guidance, local OCR, model-readiness status, and the separate research skin-triage endpoint. Clinical inference is disabled.
+
+**Note:** these capabilities exist in source; live SMTP, Google OAuth, cloud storage, physical-device acceptance, and production operations still require environment credentials, manual verification, and approvals. See [Implementation status](docs/IMPLEMENTATION_STATUS.md) and [Local setup](docs/LOCAL_SETUP.md).
+
+## Privacy, safety, and responsible AI
+
+- **Fail-closed clinical boundary:** a single `ClinicalScanPolicy` gate accepts only policy-compatible upstream responses; malformed, unapproved, or approval-claiming payloads are discarded. All seven preview modules return a fixed inconclusive research result with no confidence value, diagnosis, urgency score, or next-scan guidance surfaced to the user.
+- **Governance flags stay false:** `clinical_approved=false`, `legal_approved=false`, `privacy_approved=false`, `training_authorized=false`; research cards add `commercial_release_allowed=false`. Inclusion of a dataset or model is research-only and does not imply licence clearance.
+- **The recommendation layer is not a diagnostician:** the optional Azure OpenAI GPT-4o integration is disabled by default (`Recommendation:Enabled` absent/false) and has no production scan caller. If enabled, it would send prompt context to an external provider; it must stay off until legal/privacy review approves a non-diagnostic use.
+- **Access and data controls:** mobile uses JWT bearer tokens with refresh rotation; web admin uses HttpOnly cookies with CSRF validation. The backend enforces role checks and doctor-patient consent; consenting doctors see scan metadata only, while image bytes stay owner-scoped. Uploads pass content-type, size, sanitisation, and normalisation checks. Document OCR runs locally and does not call a cloud OCR service.
+- **Auditability and lifecycle:** audit events, account activity, account export, all-device sign-out, and account-deletion flow are implemented. See [Security and privacy](docs/SECURITY_AND_PRIVACY.md).
+- **No compliance claim:** the project is not certified for HIPAA, GDPR, clinical use, or any regulatory regime. Do not use real patient data, commit secrets, or deploy for real users without ethics/privacy review, regulatory assessment, security hardening, and operational readiness.
+
+## Project team and academic context
+
+| Context | Detail |
+| --- | --- |
+| **Project** | MediScan AI — AI-Powered Multi-Disease Health Screening Application |
+| **Course** | Artificial Intelligence Lab Final Project |
+| **Session** | 2025–2028 |
+| **Department** | Department of Computer Science, University of Engineering and Technology |
+| **Supervisor** | Miss Nimra Akram |
+| **Team** | Muhammad Faizan, Muhammad Bilal, Waqar Musa Loon, Bisma Shahid |
+
+This repository records academic project work. It does not imply clinical endorsement, regulatory approval, or institutional certification.
+
+## Quick start
+
+**Prerequisites:** .NET SDK 9+, Node.js 20+ (CI uses Node 22), Python 3.11 for the AI server, and optional Docker Desktop. See the [Development guide](docs/DEVELOPMENT.md) for database, environment, OAuth/SMTP, and test details.
+
+**Start the local backend stack** from the repository root:
 
 ```bash
 docker compose up -d --build
 ```
 
-Services (default compose):
-- API: `http://localhost:5000` (container port 8080 mapped to 5000)
-- AI server: `http://127.0.0.1:8000` (host loopback only)
-- PostgreSQL: `localhost:5432`
-- Redis: `localhost:6379`
-- pgAdmin (optional profile): `http://localhost:5050`
-
-## Backend setup (.NET API)
-
-From the repository root:
-
-```bash
-cd backend
-dotnet restore MediScan.sln
-dotnet build MediScan.sln -c Release
-dotnet run --project MediScan.API
-```
-
-Default local URLs (from `launchSettings.json`): `http://localhost:5000` and `https://localhost:5001`.
-
-Useful endpoints:
-- Health: `GET /api/v1/health`
-- Readiness: `GET /api/v1/health/ready`
-- Swagger (development): `/swagger`
-
-### Database and migrations
-
-- Default local provider is **SQLite** (`Database:Provider=sqlite`, `Data Source=mediscan_dev.db`).
-- PostgreSQL is supported by setting `Database__Provider=postgresql` and a PostgreSQL connection string.
-- The API applies EF Core migrations automatically on startup (`Database.Migrate()`), including the `--initialize-database` maintenance path.
-- Manual migration command (if needed):
-
-```bash
-dotnet ef database update --project MediScan.Infra --startup-project MediScan.API
-```
-
-## AI server setup (FastAPI)
-
-```bash
-cd ai-server
-python -m venv .venv
-# Windows
-.venv\Scripts\activate
-# Linux/macOS
-# source .venv/bin/activate
-
-pip install --upgrade pip
-pip install -r requirements.txt
-# or, for a lighter local runtime, use requirements_minimal.txt and install only needed extras
-
-uvicorn main:app --reload --host 127.0.0.1 --port 8000
-```
-
-Local checks:
-- Liveness: `http://127.0.0.1:8000/health/live`
-- Readiness: `http://127.0.0.1:8000/health/ready` (requires API key)
-- Docs: enabled only when `AI_ENVIRONMENT=development` and `AI_DEBUG=true`
-
-## Web admin setup
-
-```bash
-cd apps/web-admin
-npm ci
-npm run dev
-```
-
-- Dev server: `http://localhost:5173`
-- API base URL default: `http://localhost:5000/api/v1` (override with `VITE_API_URL`)
-
-## Mobile app setup
-
-```bash
-cd apps/mobile
-npm ci --legacy-peer-deps
-npx expo start
-```
-
-Useful scripts:
-- `npm run android` / `npm run ios` / `npm run web`
-- `npm run type-check`
-- `npm run lint`
-- `npm run test:capture`
-- `npm run test:session`
-- `npm run test:privacy`
-
-The mobile app resolves the API base URL from `EXPO_PUBLIC_API_URL`, Expo host URI, or localhost fallback depending on platform.
-
-## Testing and CI
-
-### Backend (.NET)
-```bash
-cd backend
-dotnet test MediScan.Tests/MediScan.Tests.csproj -c Release
-```
-
-CI (`.github/workflows/ci-backend.yml`) restores/builds/tests on Ubuntu and creates a Python venv for real FastAPI integration tests. It also runs a Docker build/health check.
-
-### AI server (Python)
-```bash
-cd ai-server
-python -m unittest discover -s tests -v
-```
-
-CI (`.github/workflows/ci-ai-server.yml`) installs dependencies, runs unit tests, ruff checks, syntax/import checks, and a Docker build/start check.
-
-### Mobile
-```bash
-cd apps/mobile
-npm ci --legacy-peer-deps
-npx tsc --noEmit
-npm run lint
-npm run test:capture
-npm run test:session
-npm run test:privacy
-```
-
-### Web admin
-```bash
-cd apps/web-admin
-npm ci
-npx tsc --noEmit
-npm run build
-```
-
-Other workflows in `.github/workflows/` include security scanning and selected research/upload-security checks.
-
-## Authentication, access control, and privacy
-
-- Mobile/API uses JWT bearer tokens; refresh tokens are supported by the backend auth flow.
-- Web admin uses HttpOnly cookie session endpoints plus CSRF protection for unsafe requests.
-- Role-based controls exist for user/doctor/admin scenarios; doctor access to patient scans requires consent checks.
-- Scan/media access is owner-scoped in backend routes.
-- Image normalization and controlled upload handling are used before storage/processing.
-- Audit logging exists for administrative and selected account actions.
-
-See [Security and privacy](docs/SECURITY_AND_PRIVACY.md) and [Auth setup](docs/AUTH_SETUP.md).
-
-## AI research and evaluation overview
-
-MediScan AI includes research code and reports under `ai-server/training/`, `ai-server/evaluation/`, and `docs/`. The repository distinguishes:
-
-- **Product behavior:** safe, inconclusive scan outputs; no clinical diagnosis claims.
-- **Research experiments:** offline model training/evaluation artifacts and reports.
-
-Important research notes:
-- Proposal skin scope (five classes) is different from the SCIN weighted-differential research setup (40 labels, multi-label metrics).
-- **Average Precision (AP / mAP)** is used for multi-label research evaluation; it is **not** classification accuracy.
-- ML-4 SCIN benchmark reports are research results (e.g., macro mAP metrics) and must not be presented as five-class classifier accuracy.
-- Governance flags remain: `clinical_approved=false`, `legal_approved=false`, `privacy_approved=false`, `training_authorized=false`.
-
-See [AI research](docs/AI_RESEARCH.md) and [Implementation status](docs/IMPLEMENTATION_STATUS.md).
-
-## Current status
-
-- Working as a local development/research prototype with backend, AI server, mobile, and web-admin components.
-- CI workflows exist for build/test/lint/security checks.
-- Clinical inference remains disabled for safety.
-- Research artifacts and reports exist, but external clinical validation, regulatory review, and production hardening are incomplete.
-
-## Known limitations
-
-- Not a medical device; no clinical diagnosis or treatment recommendations.
-- Model performance is limited by dataset size, label quality, class imbalance, and lack of external clinical validation.
-- Some datasets/research artifacts are local-only and intentionally not committed.
-- Docker Compose/dev settings are for local development; production deployment requires secure secret management, HTTPS, hardened infrastructure, and compliance review.
-- Email/Google/OAuth and some device-specific flows require real credentials and manual verification.
-
-## Roadmap (high level)
-
-- Improve data governance and dataset documentation.
-- Strengthen external validation and calibration for research models.
-- Expand automated integration and device/end-to-end testing.
-- Harden deployment, observability, and secret management.
-- Complete legal/privacy/clinical review before any real-world pilot.
+- API: `http://localhost:5000` · internal AI server: `http://127.0.0.1:8000` (loopback only) · PostgreSQL: `localhost:5432`.
+- Prefer running components directly? Use the [Development guide](docs/DEVELOPMENT.md) and [Local setup](docs/LOCAL_SETUP.md). Use `.env.example` and `ai-server/.env.example` for local overrides, and never commit real secrets or patient data.
+- Compose defaults are for local development only; do not expose them as a public deployment. See [Deployment notes](docs/DEPLOYMENT.md).
 
 ## Documentation
 
-- [Architecture](docs/ARCHITECTURE.md)
-- [Development guide](docs/DEVELOPMENT.md)
-- [AI research](docs/AI_RESEARCH.md)
-- [Security and privacy](docs/SECURITY_AND_PRIVACY.md)
-- [Deployment notes](docs/DEPLOYMENT.md)
-- [Model card template](docs/MODEL_CARD_TEMPLATE.md)
-- [Implementation status](docs/IMPLEMENTATION_STATUS.md)
-- [Local setup](docs/LOCAL_SETUP.md)
-- [Auth setup](docs/AUTH_SETUP.md)
+| Guide | What it covers |
+| --- | --- |
+| [Architecture](docs/ARCHITECTURE.md) | Components, interfaces, scan data flow, and local topology |
+| [Development guide](docs/DEVELOPMENT.md) | Per-component setup, checks, environment configuration, and database |
+| [Local setup](docs/LOCAL_SETUP.md) | Detailed local/Codespaces setup and dev-container notes |
+| [Auth setup](docs/AUTH_SETUP.md) | Email OTP/SMTP, Google sign-in, native build notes, and readiness checks |
+| [AI research](docs/AI_RESEARCH.md) | Research scope, proposal-vs-SCIN distinction, metrics rules, and governance flags |
+| [Implementation status](docs/IMPLEMENTATION_STATUS.md) | Tracked engineering/research checkpoints and open gates |
+| [Training update — 25 Oct 2026](docs/TRAINING_UPDATE_2026_10_25.md) | Latest tracked research validation batch, data caveats, and remaining work |
+| [Medical training runs](docs/MEDICAL_TRAINING_RUNS.md) | Earlier pilot training/evaluation notes and methodology limits |
+| [Security and privacy](docs/SECURITY_AND_PRIVACY.md) | Implemented access/privacy controls, limitations, and responsible use |
+| [Deployment notes](docs/DEPLOYMENT.md) | Local Compose topology, production cautions, and checklist |
+| [Model card template](docs/MODEL_CARD_TEMPLATE.md) | Research model reporting and governance fields |
 
-## License and acknowledgements
+## Status, limitations, and roadmap
 
-No repository license file was detected in the current workspace snapshot. Add a `LICENSE` file before external distribution.
+### What is in place
 
-Acknowledgements:
-- Project contributors and supervisors/team members as recorded by the repository history.
-- Open-source frameworks and libraries used by the mobile, backend, and AI components.
+- Multi-surface prototype: Expo mobile app, React/Vite web admin, .NET 9 API, FastAPI AI service, SQLite/PostgreSQL persistence, and local/optional Azure storage.
+- Authentication and authorization, doctor-patient consent, owner-scoped media, audit/activity records, account export, all-device sign-out, and queued account deletion with a status receipt.
+- Research-preview scan flow with fail-closed policy, image normalisation, local OCR, capture guidance, and model-readiness reporting.
+- Offline research code and aggregate model cards, plus CI workflow definitions for component checks and selected security/research checks.
+
+### Known limitations
+
+- **No clinical validation or approval, and no production readiness.** Clinical inference is disabled; optional GPT-4o recommendations are disabled by default.
+- **Proposal methods are not implemented:** no five-class skin taxonomy is integrated, no five-stage wound classifier or coin-calibrated cm² measurement exists, and no anaemia model has haemoglobin-based clinical validation.
+- **Evidence gaps:** small, internal, and often single-source cohorts; unresolved patient identity and source licences; image-level anaemia split; no provider test masks for wound research; no external local/device validation cohort.
+- **Integration and operations gaps:** live SMTP, Google OAuth, cloud storage, and physical-device acceptance still require configuration and manual verification. Production key management, backup/restore validation, monitoring/retention, and compliance review remain open. Local Compose includes a Redis 7 service that current backend code does not use.
+- **Reproducibility limits:** research datasets, checkpoints, and private artifacts are intentionally not committed; results cannot be reproduced without separately obtained, permitted data.
+
+### Next gates
+
+1. **Scope and taxonomy:** reconcile the proposal's five-class skin, binary anaemia, and five-stage wound tasks with current research formulations and decide which tasks proceed.
+2. **Data governance:** resolve source/licence permissions, patient identity, label review, and external cohorts before further training or release work.
+3. **Validation before integration:** complete task-specific datasets, leakage-aware splits, calibration/abstention analysis, and independent clinician-reviewed evaluation with honest model cards.
+4. **Product integration only after approval:** wire any future model output through a reviewed policy path; add cross-surface contract tests and physical-device/accessibility QA.
+5. **Operational hardening:** secrets, HTTPS, backups/restore, retention and deletion across copies, monitoring/incident response, and privacy/legal/clinical review.
+
+## References and acknowledgements
+
+- **Proposal context:** MediScan AI project proposal supplied by the project team. The proposal methodology and targets are described here as design intent, not as implemented results.
+- **HAM10000:** Tschandl, Rosendahl & Kittler, *The HAM10000 dataset, a large collection of multi-source dermatoscopic images of common pigmented skin lesions*, Scientific Data 5, 180161 (2018). A proposal resource for compatible pigmented-lesion classes only, not an eczema source.
+- **SCIN:** [Google Research SCIN](https://github.com/google-research-datasets/scin). SCIN data-use terms apply; it is used in separate 40-label weighted-differential research, not the proposal's five-class task.
+- **FUSeg:** [uwm-bigdata/wound-segmentation](https://github.com/uwm-bigdata/wound-segmentation). Provider masks are used in binary wound-segmentation research; patient mapping and source permissions still require review.
+- **SkinDisNet-family datasets and CP-AnemiC:** research sources recorded in tracked model cards and reports. Original noncommercial, academic-use, and licence terms remain in force; inclusion here is not licence clearance.
+- **Open-source software:** thanks to the maintainers of Expo and React Native, React and Vite, .NET and Entity Framework Core, FastAPI, PyTorch/torchvision, timm, OpenCV, Pillow, scikit-learn, EasyOCR, and the other libraries supporting this prototype.
+- **Team and supervisor:** listed under [Project team and academic context](#project-team-and-academic-context).
+
+No clinical endorsement, regulatory approval, or institutional certification is implied.
+
+> [!NOTE]
+> **Licence:** no `LICENSE` file is present in this repository snapshot; no open-source licence is granted or implied. Add a licence before external distribution.
