@@ -57,3 +57,4 @@ The AI server exposes model/status endpoints, and the backend uses internal AI e
 - `ai-server/services/skin_inference.py` — research inference service
 - `docs/IMPLEMENTATION_STATUS.md` — implementation/research status notes
 - `docs/MODEL_CARD_TEMPLATE.md` — model reporting template
+- [Model and verification tracker (31 December 2026)](research/MEDISCAN_MODEL_TRACKER_2026-12-30.md) — five-class skin validation baselines, safe-evaluator readiness, and workstream status
