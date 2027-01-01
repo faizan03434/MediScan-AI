@@ -17,6 +17,8 @@ def research_skin_status(directory=None):
         'not_trained'}
     try:
         metadata = json.loads(card.read_text(encoding='utf-8'))
+        if not isinstance(metadata, dict):
+            return {'status': 'invalid_metadata'}
         if hashlib.sha256(weights.read_bytes()).hexdigest() != metadata['checkpoint_sha256']:
             return {'status': 'integrity_failed'}
         test_evaluated = metadata.get('test_evaluated', 'test_balanced_accuracy' in metadata)
@@ -51,11 +53,24 @@ async def status(request: Request, _: str = Depends(verify_api_key)):
             'reason': 'not_initialized',
         }
     )
+    five_class_service = getattr(request.app.state, 'five_class_skin_inference', None)
+    active_five_class_research = (
+        five_class_service.readiness_status()
+        if five_class_service is not None
+        else {
+            'status': 'not_ready',
+            'state': 'not_loaded',
+            'ready': False,
+            'clinical_approved': False,
+            'reason': 'not_initialized',
+        }
+    )
     return {'clinical_inference_enabled': False,
         'modules': {m: {'clinical_approved': False, 'status': 'validation_required'}
                     for m in ['anemia', 'skin', 'posture', 'eye', 'wound', 'tongue', 'retina']},
         'skin_research': active_skin_research,
         'active_skin_research': active_skin_research,
+        'skin_five_class_research': active_five_class_research,
         'legacy_research_artifacts': {
             'skin_research': research_skin_status(),
             'skin_patient_research': research_skin_status(ROOT / 'models/research/skindisnet-cnn-v2'),

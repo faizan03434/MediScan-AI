@@ -123,12 +123,12 @@ public sealed class TestApiHost : IAsyncDisposable
         _redactions = [JwtSecret, aiApiKey];
     }
 
-    public static async Task<TestApiHost> StartAsync(string label, string aiBaseUrl, string aiApiKey)
+    public static async Task<TestApiHost> StartAsync(string label, string aiBaseUrl, string aiApiKey, bool fiveClassDemo = false)
     {
         var host = new TestApiHost(label, aiBaseUrl, aiApiKey);
         try
         {
-            await host.StartProcessAsync();
+            await host.StartProcessAsync(fiveClassDemo);
             return host;
         }
         catch
@@ -219,7 +219,9 @@ public sealed class TestApiHost : IAsyncDisposable
         return token;
     }
 
-    private async Task StartProcessAsync()
+    internal bool SensitiveOutput { get; private set; }
+
+    private async Task StartProcessAsync(bool fiveClassDemo)
     {
         Directory.CreateDirectory(TempRoot);
         var port = GetFreePort();
@@ -268,6 +270,7 @@ public sealed class TestApiHost : IAsyncDisposable
         psi.Environment["Email__Smtp__Username"] = "";
         psi.Environment["Email__Smtp__Password"] = "";
         psi.Environment["Authentication__Google__ClientIds__0"] = "";
+        psi.Environment["Research__FiveClassDemo"] = fiveClassDemo.ToString();
         psi.Environment["AiServer__Url"] = AiBaseUrlForProcess;
         psi.Environment["AiServer__ApiKey"] = AiApiKey;
         psi.Environment["Logging__LogLevel__Default"] = "Warning";
@@ -298,6 +301,7 @@ public sealed class TestApiHost : IAsyncDisposable
     private void AppendOutput(string? data)
     {
         if (string.IsNullOrWhiteSpace(data)) return;
+        if (_redactions.Any(data.Contains)) SensitiveOutput = true;
         var safe = data;
         foreach (var secret in _redactions)
             safe = safe.Replace(secret, "[redacted]", StringComparison.Ordinal);
@@ -1383,13 +1387,13 @@ public sealed class FullApiServerIntegrationTests(FullApiIntegrationFixture fixt
         }
 
         using (var loginRequest = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/web/login")
-               {
-                   Content = JsonContent.Create(new LoginDto
-                   {
-                       Email = admin.Email,
-                       Password = admin.Password,
-                   }),
-               })
+        {
+            Content = JsonContent.Create(new LoginDto
+            {
+                Email = admin.Email,
+                Password = admin.Password,
+            }),
+        })
         {
             loginRequest.Headers.TryAddWithoutValidation(WebAuthCsrfHeaderName, initialCsrf);
             using var login = await browser.SendAsync(loginRequest);

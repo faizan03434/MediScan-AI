@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     models_dir: str = "models"
     skin_model_version: str = "4class"
     skin_model_mode: str = "auto"
+    # Set via AI_FIVE_CLASS_SKIN_CHECKPOINT_PATH; empty keeps the endpoint disabled.
+    five_class_skin_checkpoint_path: str = ""
 
     # Confidence thresholds
     anemia_confidence_threshold: float = 0.5
@@ -49,6 +51,11 @@ def docs_enabled(settings: Settings) -> bool:
     return is_development(settings) and settings.debug
 
 
+def strong_internal_key(settings: Settings) -> bool:
+    key = settings.api_key.strip()
+    return len(key) >= MIN_PRODUCTION_KEY_LENGTH and "internal-dev" not in key.lower()
+
+
 def validate_runtime_settings(settings: Settings) -> None:
     """Refuse to start outside development with a weak or well-known key.
 
@@ -57,8 +64,7 @@ def validate_runtime_settings(settings: Settings) -> None:
     """
     if is_development(settings):
         return
-    key = settings.api_key
-    if len(key) < MIN_PRODUCTION_KEY_LENGTH or "internal-dev" in key.lower():
+    if not strong_internal_key(settings):
         raise RuntimeError(
             f"AI_ENVIRONMENT={settings.environment!r} requires AI_API_KEY to be a separately "
             f"generated secret of at least {MIN_PRODUCTION_KEY_LENGTH} characters "
