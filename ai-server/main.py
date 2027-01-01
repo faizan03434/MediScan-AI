@@ -8,13 +8,23 @@ Called exclusively by the .NET API gateway.
 import time
 import structlog
 from contextlib import asynccontextmanager
+from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.responses import JSONResponse
 
-from config import docs_enabled, get_settings, is_development, validate_runtime_settings
-from routers import screening_preview, document_ocr, model_status, capture_guidance, image_storage, research_skin
+from config import docs_enabled, get_settings, is_development, strong_internal_key, validate_runtime_settings
+from routers import (
+    screening_preview,
+    document_ocr,
+    model_status,
+    capture_guidance,
+    image_storage,
+    research_skin,
+    five_class_skin,
+)
+from services.five_class_skin_inference import FiveClassSkinInferenceService
 from services.skin_inference import SkinInferenceService
 from utils.auth_utils import verify_api_key
 
@@ -35,7 +45,7 @@ async def lifespan(app: FastAPI):
     # Pre-warm models directory check
     import os
     os.makedirs(settings.models_dir, exist_ok=True)
-    logger.info("Models directory ready", path=settings.models_dir)
+    logger.info("Models directory ready")
 
     skin_version = os.getenv("SKIN_MODEL_VERSION") or settings.skin_model_version
     skin_mode = os.getenv("SKIN_MODEL_MODE") or settings.skin_model_mode
@@ -51,6 +61,22 @@ async def lifespan(app: FastAPI):
         requested_mode=skin_service.mode,
         integrity_status=skin_service.integrity_status,
         reason=skin_service.reason,
+    )
+
+    checkpoint_setting = (settings.five_class_skin_checkpoint_path or "").strip()
+    five_class_service = FiveClassSkinInferenceService(
+        checkpoint_path=Path(checkpoint_setting) if checkpoint_setting else None
+    )
+    if checkpoint_setting and not strong_internal_key(settings):
+        five_class_service.reason = "strong_internal_key_required"
+    else:
+        five_class_service.load()
+    app.state.five_class_skin_inference = five_class_service
+    logger.info(
+        "Five-class skin research model readiness",
+        ready=five_class_service.ready,
+        state=five_class_service.readiness_status()["state"],
+        reason=five_class_service.reason,
     )
 
     yield  # App running
@@ -119,6 +145,7 @@ async def global_exception_handler(request: Request, exc: Exception):
 # ── Routers ─────────────────────────────────────────────────────
 app.include_router(screening_preview.router)
 app.include_router(research_skin.router)
+app.include_router(five_class_skin.router)
 app.include_router(document_ocr.router)
 app.include_router(model_status.router)
 
@@ -135,6 +162,7 @@ async def root():
         "endpoints": {
             "scan_preview":       "/api/v1/detect/{module}",
             "skin_research_triage": "/api/v1/research/skin/triage",
+            "skin_five_class": "/api/v1/research/skin/five-class",
             "scan_modules":       sorted(screening_preview.MODULES),
             "scan_result":        "Inconclusive — clinical model not validated",
             "capture_guidance":   "/api/v1/capture/{module}",
@@ -176,7 +204,12 @@ async def custom_redoc_ui():
 
 @app.get("/health", tags=["Info"])
 async def health(request: Request, _: str = Depends(verify_api_key)):
-    import torch
+    try:
+        import torch
+    except ImportError:
+        gpu_available = False
+    else:
+        gpu_available = torch.cuda.is_available()
     skin_service = getattr(request.app.state, "skin_inference", None)
     skin_status = (
         skin_service.readiness_status()
@@ -189,13 +222,26 @@ async def health(request: Request, _: str = Depends(verify_api_key)):
             "reason": "not_initialized",
         }
     )
+    five_class_service = getattr(request.app.state, "five_class_skin_inference", None)
+    five_class_status = (
+        five_class_service.readiness_status()
+        if five_class_service is not None
+        else {
+            "status": "not_ready",
+            "state": "not_loaded",
+            "ready": False,
+            "clinical_approved": False,
+            "reason": "not_initialized",
+        }
+    )
     return {
         "status": "healthy",
         "ready": bool(skin_status.get("ready")),
         "clinical_inference_enabled": False,
-        "gpu_available": torch.cuda.is_available(),
-        "gpu_name": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
+        "gpu_available": gpu_available,
+        "gpu_name": torch.cuda.get_device_name(0) if gpu_available else None,
         "skin_triage": skin_status,
+        "skin_five_class_research": five_class_status,
     }
 
 
@@ -251,9 +297,22 @@ async def models_status(request: Request, _: str = Depends(verify_api_key)):
             "filename": filename,
             "status": "present_unvalidated" if exists else "not_trained_yet"
         }
+    five_class_service = getattr(request.app.state, "five_class_skin_inference", None)
+    active_five_class_research = (
+        five_class_service.readiness_status()
+        if five_class_service is not None
+        else {
+            "status": "not_ready",
+            "state": "not_loaded",
+            "ready": False,
+            "clinical_approved": False,
+            "reason": "not_initialized",
+        }
+    )
     return {
         "models": status,
         "active_skin_research": active_skin_research,
+        "skin_five_class_research": active_five_class_research,
         "clinical_inference_enabled": False,
         "mode": "research_preview",
     }

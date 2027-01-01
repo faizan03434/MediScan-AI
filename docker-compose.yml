@@ -110,6 +110,7 @@ services:
       AI_API_KEY:     ${AI_SERVER_API_KEY:-internal-dev-key}   # must match AiServer__ApiKey
       AI_DEBUG:       "${AI_DEBUG:-false}"
       AI_MODELS_DIR:  /app/models
+      AI_FIVE_CLASS_SKIN_CHECKPOINT_PATH: ${AI_FIVE_CLASS_SKIN_CHECKPOINT_PATH:-}
     volumes:
       - ./ai-server/models:/app/models   # Mount trained models
     healthcheck:

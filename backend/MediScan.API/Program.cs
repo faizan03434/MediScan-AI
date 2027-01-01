@@ -106,7 +106,14 @@ try
         };
     });
 
-    builder.Services.AddAuthorization();
+    builder.Services.AddAuthorization(options =>
+    {
+        options.AddPolicy("FiveClassDemo", policy => policy
+            .RequireAuthenticatedUser()
+            .RequireRole("Admin")
+            .RequireAssertion(_ => builder.Environment.IsDevelopment()
+                && builder.Configuration.GetValue<bool>("Research:FiveClassDemo")));
+    });
     builder.Services.AddAntiforgery(options =>
         WebAuthCookies.ConfigureAntiforgery(options, builder.Configuration, builder.Environment.IsDevelopment()));
     builder.Services.AddRateLimiter(options => {
@@ -226,6 +233,10 @@ try
     {
         client.Timeout = TimeSpan.FromSeconds(60);
     });
+    builder.Services.AddHttpClient<IFiveClassSkinResearchService, FiveClassSkinResearchService>(client =>
+    {
+        client.Timeout = TimeSpan.FromSeconds(60);
+    }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 
     // Drug data service (OpenFDA + Pakistan DAP) — typed HttpClient
     builder.Services.AddHttpClient<IDrugDataService, DrugDataService>(client =>
@@ -328,10 +339,10 @@ try
     if (app.Environment.IsDevelopment())
     {
         using var scope = app.Services.CreateScope();
-        var db          = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
         var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole>>();
-        var seedLogger  = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
+        var seedLogger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
 
         await DatabaseSeeder.SeedAsync(db, userManager, roleManager, seedLogger);
     }

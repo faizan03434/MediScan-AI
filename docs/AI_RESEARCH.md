@@ -16,7 +16,7 @@ The application-facing scan flow is intentionally conservative: results are retu
 
 ## Important distinction: proposal skin classes vs SCIN experiment
 
-- The project proposal/planning scope for skin screening is a **five-class** problem.
+- The project proposal/planning scope for skin screening is a **five-class** problem. See the [completed image-level test](skin-internal-results.md) and [development leakage audit](skin-research.md). The December tracker is a historical snapshot.
 - The SCIN-related research work in this repository is a **different research formulation**: a **40-label weighted-differential** (multi-label) experiment.
 
 These are not the same task and their metrics are not interchangeable.

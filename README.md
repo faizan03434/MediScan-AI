@@ -38,7 +38,7 @@ The proposal describes the intended clinical research programme. The repository 
 
 - **Proposal direction:** a five-class taxonomy — **Melanoma, Basal cell carcinoma (BCC), Benign keratosis (BKL), Melanocytic nevus (NV), Eczema**. Benign and eczema classes are explicit so harmless or inflammatory lesions are not forced into malignant categories.
 - **Proposed method:** skin-region detection (YOLOv8n where used), an **EfficientNet-B3** principal classifier, and **MobileNetV3-Large** and **ResNet-50** baselines. HAM10000 is intended only for intermediate fine-tuning/external evaluation on compatible pigmented-lesion classes — **not** as an eczema source. Low-confidence predictions should be inconclusive.
-- **What exists today:** a skin capture/upload workflow whose result is the fixed inconclusive research preview. Offline research includes completed five-class validation baselines (EfficientNet-B3, MobileNetV3-Large, and ResNet-50), alongside **4-class and 6-class SkinDisNet-family** models and a separate **SCIN 40-label weighted-differential** multi-label task. The SkinDisNet-family and SCIN experiments use different taxonomies and metrics from the proposal's five-class classifier; no five-class model or YOLOv8n skin-region detector is wired into the live scan flow.
+- **What exists today:** a skin capture/upload workflow whose result is the fixed inconclusive research preview. A separate [synthetic five-class demo](docs/skin-research.md) is disabled by default. Offline research includes completed five-class baselines (EfficientNet-B3, MobileNetV3-Large, and ResNet-50), alongside **4-class and 6-class SkinDisNet-family** models and a separate **SCIN 40-label weighted-differential** multi-label task. The SkinDisNet-family and SCIN experiments use different taxonomies and metrics from the proposal's five-class classifier; no five-class model or YOLOv8n skin-region detector is wired into the live scan flow.
 
 ### Anaemia screening
 
@@ -142,9 +142,9 @@ The .NET API is the only public application gateway. The FastAPI service is inte
 ## Model development, evaluation, and proposal targets
 
 > [!IMPORTANT]
-> The targets below are **proposal targets, not established clinical results**. None is established by the current validation evidence, and none authorises clinical deployment.
+> All three skin checkpoints cleared the numerical accuracy target in an internal image-level test. No result authorises clinical deployment.
 
-- **Skin screening — proposal target: ≥85% accuracy (clinical or patient-independent result not established).** Proposed work: five-class skin taxonomy; skin-region detection with YOLOv8n where used; EfficientNet-B3 as principal classifier; MobileNetV3-Large and ResNet-50 baselines; HAM10000 only for compatible pigmented-lesion classes, not eczema; confidence-based inconclusive handling.
+- **Skin screening — proposal target: ≥85% accuracy (met internally only).** Proposed work: five-class skin taxonomy; skin-region detection with YOLOv8n where used; EfficientNet-B3 as principal classifier; MobileNetV3-Large and ResNet-50 baselines; HAM10000 only for compatible pigmented-lesion classes, not eczema; confidence-based inconclusive handling.
 - **Anaemia screening — proposal target: ≥85% accuracy (not established).** Proposed work: binary Anaemic / Normal screening from lower-eyelid conjunctival pallor; proposed eyelid-region localisation; EfficientNet-B4 with colour/pallor analysis; clinical validation against haemoglobin measurements.
 - **Wound assessment — proposal target: ≥80% wound-stage accuracy (not established).** Proposed work: five healing stages; wound detection/analysis; segmentation/OpenCV measurement; reference-coin calibration for approximate wound area in cm²; EfficientNet-B3.
 
@@ -153,13 +153,15 @@ How research is actually evaluated in this repository:
 - **Leakage-aware splits and provenance:** patient-group splits are used where group identity is usable (6-class SkinDisNet-family research); image-level splits are used where patient identifiers are unavailable (the five-class skin validation baselines and anaemia) and are labelled as such. Deduplication, split provenance, and hashes are recorded in tracked research cards/reports.
 - **Task-appropriate metrics:** classification research reports balanced accuracy, ordinary accuracy, per-class precision/recall/F1, confusion matrices, and ROC AUC where relevant. Segmentation reports Dice and IoU. Calibration, test-time augmentation, and selective abstention are research topics, not evidence of clinical safety.
 - **SCIN reporting rule:** SCIN weighted-differential research uses **Average Precision (AP) per label and macro mAP**; these are ranking metrics for a multi-label task, **not classification accuracy**. ML-4 or similar SCIN benchmark numbers must never be presented as five-class accuracy.
-- **What must happen before clinical claims:** task-specific labels, verified patient identity, an untouched external cohort (including appropriate local/site/device data), clinician review, calibration and subgroup/uncertainty analysis, and legal/privacy approval. The proposal targets remain **not established** by the current image-level research evidence; validation accuracy is not clinical diagnostic accuracy.
+- **What must happen before clinical claims:** task-specific labels, verified patient identity, an untouched external cohort (including appropriate local/site/device data), clinician review, calibration and subgroup/uncertainty analysis, and legal/privacy approval.
 
 ## Research status and experimental work
 
-The repository includes research code, aggregate model cards, and reports. Results below are **internal research observations**, not product accuracy, clinical accuracy, or evidence for the proposal targets. See [AI research](docs/AI_RESEARCH.md), [training update](docs/TRAINING_UPDATE_2026_10_25.md), and [implementation status](docs/IMPLEMENTATION_STATUS.md).
+The repository includes research code, aggregate model cards, and reports. Results below are **internal research observations**, not product accuracy, clinical accuracy. See [AI research](docs/AI_RESEARCH.md), [training update](docs/TRAINING_UPDATE_2026_10_25.md), and [implementation status](docs/IMPLEMENTATION_STATUS.md).
 
 ### Skin research
+
+**1 January 2027.** The validation-selected MobileNetV3-Large correctly classified 2,591 of 2,668 held-out images (97.11%, macro F1 96.60%). It missed two of 462 melanoma-labelled images. A development-only audit linked 236 lesion IDs across training and validation, and original dimensions alone predicted 85.16% of validation labels. Interpretation is limited to this internal image split. See the [three-model evaluation](docs/skin-internal-results.md) and [development audit](docs/skin-research.md).
 
 **Five-class validation baselines (31 December 2026 snapshot):** Three full validation baselines were completed on the same shared validation split and provenance using dataset-provided folder labels. MobileNetV3-Large is the current leading validation candidate by macro-F1, followed by ResNet-50 and EfficientNet-B3.
 
@@ -169,7 +171,7 @@ The repository includes research code, aggregate model cards, and reports. Resul
 | ResNet-50 | 96.8141% | 96.2011% | 96.1749% | Fixed secondary comparison |
 | EfficientNet-B3 | 96.4018% | 94.8835% | 95.3645% | Fixed secondary comparison |
 
-These are **image-level validation results**, not clinical diagnostic accuracy or patient-independent performance; patient/lesion identifiers are unavailable, labels are dataset-provided and not independently clinically verified, and no external clinical validation exists. The held-out test set remains sealed and **has not been evaluated**. Safe checkpoint loading and a locked-test evaluator have been implemented and tested offline. See the [detailed model tracker](docs/research/MEDISCAN_MODEL_TRACKER_2026-12-30.md) for full evidence, checkpoint hashes, and historical records.
+The validation figures above are separate from the held-out results. See the [historical model tracker](docs/research/MEDISCAN_MODEL_TRACKER_2026-12-30.md) for the December baseline record.
 
 - **6-class SkinDisNet-family (`skindisnet-multimodal-v1`):** ConvNeXt-Tiny image features plus a metadata MLP, patient-group split. Tracked internal held-out test: **46.21% balanced accuracy**, **55.51% ordinary accuracy** (validation balanced accuracy 44.07%). There is no external clinical validation; patient-ID semantics and source permissions remain unresolved, including the SkinDisNet CC BY-NC 4.0 noncommercial restriction.
 - **4-class SkinDisNet-family ensemble:** the tracked `skin-4class-ensemble-65-35` card reports a logit-adjusted held-out test of **60.79% balanced accuracy** and **71.81% ordinary accuracy**. Its classes are Dermatitis/Eczema, Scabies, Seborrheic Dermatitis, and Tinea Corporis — not the proposal's five classes, and not directly comparable to the 6-class result.
@@ -189,7 +191,7 @@ These are **image-level validation results**, not clinical diagnostic accuracy o
 
 Separate exploratory notes cover posture, external-eye/conjunctivitis, retina/fundus, tongue, and nail/haemoglobin research. None is clinically validated; several remain blocked on label availability, permissions, or patient mapping.
 
-**Bottom line:** all governance flags remain `clinical_approved=false`, `legal_approved=false`, `privacy_approved=false`, and `training_authorized=false`; model cards also record `commercial_release_allowed=false`. No proposal target has been shown achieved, and clinical inference remains disabled.
+**Bottom line:** all governance flags remain `clinical_approved=false`, `legal_approved=false`, `privacy_approved=false`, and `training_authorized=false`; model cards also record `commercial_release_allowed=false`. Clinical inference remains disabled.
 
 ## Application features
 
@@ -279,14 +281,14 @@ docker compose up -d --build
 ### Known limitations
 
 - **No clinical validation or approval, and no production readiness.** Clinical inference is disabled; optional GPT-4o recommendations are disabled by default.
-- **Proposal methods are not implemented in the application:** five-class skin validation baselines exist offline, but no five-class model is integrated into the live scan flow; no five-stage wound classifier or coin-calibrated cm² measurement exists; and no anaemia model has haemoglobin-based clinical validation.
-- **Evidence gaps:** small, internal, and often single-source cohorts; unresolved patient identity and source licences; image-level five-class skin-validation and anaemia splits; no provider test masks for wound research; no external local/device validation cohort.
+- **Proposal gaps:** the five-class research demo is isolated from patient scans. Five-stage wound classification, coin-calibrated measurement and haemoglobin-based validation are still outstanding.
+- **Evidence gaps:** small, internal, and often single-source cohorts; unresolved patient identity and source licences; image-level five-class skin and anaemia splits; no provider test masks for wound research; no external local/device validation cohort.
 - **Integration and operations gaps:** live SMTP, Google OAuth, cloud storage, and physical-device acceptance still require configuration and manual verification. Production key management, backup/restore validation, monitoring/retention, and compliance review remain open. Local Compose includes a Redis 7 service that current backend code does not use.
 - **Reproducibility limits:** research datasets, checkpoints, and private artifacts are intentionally not committed; results cannot be reproduced without separately obtained, permitted data.
 
 ### Next gates
 
-1. **Scope and taxonomy:** reconcile the proposal's five-class skin, binary anaemia, and five-stage wound tasks with current research formulations and decide which tasks proceed.
+1. **Evaluation:** address source confounding, separate related lesions and obtain a fresh evaluation cohort for future skin experiments. Verify the reference labels for anaemia and wound work.
 2. **Data governance:** resolve source/licence permissions, patient identity, label review, and external cohorts before further training or release work.
 3. **Validation before integration:** complete task-specific datasets, leakage-aware splits, calibration/abstention analysis, and independent clinician-reviewed evaluation with honest model cards.
 4. **Product integration only after approval:** wire any future model output through a reviewed policy path; add cross-surface contract tests and physical-device/accessibility QA.
@@ -294,7 +296,7 @@ docker compose up -d --build
 
 ## References and acknowledgements
 
-- **Proposal context:** MediScan AI project proposal supplied by the project team. The proposal methodology and targets are described here as design intent, not as implemented results.
+- **Proposal context:** the project team supplied the proposal. See the [skin research record](docs/skin-research.md) for implementation differences and limitations.
 - **HAM10000:** Tschandl, Rosendahl & Kittler, *The HAM10000 dataset, a large collection of multi-source dermatoscopic images of common pigmented skin lesions*, Scientific Data 5, 180161 (2018). A proposal resource for compatible pigmented-lesion classes only, not an eczema source.
 - **SCIN:** [Google Research SCIN](https://github.com/google-research-datasets/scin). SCIN data-use terms apply; it is used in separate 40-label weighted-differential research, not the proposal's five-class task.
 - **FUSeg:** [uwm-bigdata/wound-segmentation](https://github.com/uwm-bigdata/wound-segmentation). Provider masks are used in binary wound-segmentation research; patient mapping and source permissions still require review.
