@@ -3,11 +3,28 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from typing import Literal
+from pydantic import BaseModel
 from fastapi import APIRouter, Depends, Request
 from utils.auth_utils import verify_api_key
 
 ROOT = Path(__file__).resolve().parents[1]
 router = APIRouter(prefix='/api/v1/models', tags=['Model readiness'])
+
+class AnemiaReadiness(BaseModel):
+    """Offline manual-ROI experiments cannot serve phone captures."""
+
+    ready: Literal[False] = False
+    research_only: Literal[True] = True
+    clinical_approved: Literal[False] = False
+    accepts_uploads: Literal[False] = False
+    reason: Literal["no_validated_capture_pipeline"] = "no_validated_capture_pipeline"
+
+
+@router.get("/anemia/status", response_model=AnemiaReadiness)
+async def anemia_status(_: str = Depends(verify_api_key)):
+    return AnemiaReadiness()
+
 
 def research_skin_status(directory=None):
     directory = directory or ROOT / 'models/research/skin-cnn-v1'

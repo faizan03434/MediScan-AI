@@ -23,6 +23,7 @@ from routers import (
     image_storage,
     research_skin,
     five_class_skin,
+    anemia_conjunctiva_research,
 )
 from services.five_class_skin_inference import FiveClassSkinInferenceService
 from services.skin_inference import SkinInferenceService
@@ -78,6 +79,19 @@ async def lifespan(app: FastAPI):
         state=five_class_service.readiness_status()["state"],
         reason=five_class_service.reason,
     )
+
+    app.state.anemia_conjunctiva_roi = None
+    path = settings.anemia_conjunctiva_checkpoint_path.strip()
+    pin = settings.anemia_conjunctiva_checkpoint_sha256.strip()
+    if path and pin and strong_internal_key(settings):
+        try:
+            from anemia_research.conjunctiva_service import ConjunctivaRoiService
+
+            app.state.anemia_conjunctiva_roi = ConjunctivaRoiService(
+                Path(path), expected_sha256=pin
+            )
+        except Exception as exc:
+            logger.warning("Anaemia ROI disabled", reason=type(exc).__name__)
 
     yield  # App running
 
@@ -146,6 +160,7 @@ async def global_exception_handler(request: Request, exc: Exception):
 app.include_router(screening_preview.router)
 app.include_router(research_skin.router)
 app.include_router(five_class_skin.router)
+app.include_router(anemia_conjunctiva_research.router)
 app.include_router(document_ocr.router)
 app.include_router(model_status.router)
 
@@ -163,6 +178,7 @@ async def root():
             "scan_preview":       "/api/v1/detect/{module}",
             "skin_research_triage": "/api/v1/research/skin/triage",
             "skin_five_class": "/api/v1/research/skin/five-class",
+            "anemia_conjunctiva_roi_research": "/api/v1/research/anemia/conjunctiva-roi",
             "scan_modules":       sorted(screening_preview.MODULES),
             "scan_result":        "Inconclusive — clinical model not validated",
             "capture_guidance":   "/api/v1/capture/{module}",

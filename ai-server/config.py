@@ -19,6 +19,11 @@ class Settings(BaseSettings):
     # Set via AI_FIVE_CLASS_SKIN_CHECKPOINT_PATH; empty keeps the endpoint disabled.
     five_class_skin_checkpoint_path: str = ""
 
+    # Optional private checkpoint for the research-only conjunctiva ROI segmenter.
+    # Left empty by default so the endpoint stays fail-closed.
+    anemia_conjunctiva_checkpoint_path: str = ""
+    anemia_conjunctiva_checkpoint_sha256: str = ""
+
     # Confidence thresholds
     anemia_confidence_threshold: float = 0.5
     skin_confidence_threshold: float = 0.5
