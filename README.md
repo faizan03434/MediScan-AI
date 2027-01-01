@@ -18,7 +18,15 @@
 > [!CAUTION]
 > **Research and development preview — not for clinical use.** MediScan AI is not a medical device and has no clinical, legal, or privacy approval. Clinical inference is disabled in the current application: scans return an inconclusive research-preview outcome and must not be used for diagnosis, treatment, or triage decisions.
 
-MediScan AI is an academic engineering project exploring how a mobile-first screening workflow can connect guided image capture, a controlled .NET gateway, and research-stage computer vision for **skin conditions**, **anaemia**, and **wound assessment**. The repository contains a working multi-surface application prototype, research training and evaluation code, and aggregate research artifacts. **The proposal vision, the application prototype, and the research experiments are deliberately kept separate.**
+MediScan AI is a final-year engineering project for guided image capture, consent and review. Expo sends scans to the authenticated .NET 9 gateway, which calls an internal FastAPI service. Ordinary scans remain inconclusive. No research checkpoint is required for that workflow.
+
+| Module | Research available on this branch | Still missing |
+| --- | --- | --- |
+| Skin | [Five-class internal evaluation](docs/skin-internal-results.md) and [synthetic demo](docs/skin-research.md) from [PR #9](https://github.com/faizan03434/MediScan-AI/pull/9), merged into `Bilal` | Independent lesion and device evaluation, validated abstention |
+| Anaemia | [Grouped conjunctiva segmentation and paired ROI study](docs/ANEMIA_PHASE3C.md), [cross-site Hb experiments](docs/ANEMIA_PHASE2.md) | Reliable capture-to-Hb transfer and validated binary screening |
+| Wound | [Research overview](docs/AI_RESEARCH.md) and binary mask experiments | Five-stage classification and coin-calibrated area |
+
+Check the branch before following research instructions. Integration targets `Bilal`. A merge there does not update `main`.
 
 ## The problem
 
@@ -43,7 +51,7 @@ The proposal describes the intended clinical research programme. The repository 
 ### Anaemia screening
 
 - **Proposal direction:** binary **Anaemic / Normal** screening from lower-eyelid conjunctival pallor, with proposed eyelid-region localisation, **EfficientNet-B4**, and colour/pallor analysis. Any clinical use would require haemoglobin-based validation.
-- **What exists today:** an anaemia capture/upload workflow whose result is the fixed inconclusive research preview. A separate research card, `anemia-hybrid-v1`, combines frozen ConvNeXt-Tiny features, PCA(32), conjunctival colour features, and logistic regression on CP-AnemiC conjunctival images. It is not the proposed eyelid-localisation/EfficientNet-B4 pipeline, uses an image-level research split because patient identifiers are unavailable, and has no clinical validation.
+- **Implementation.** The internal research endpoint can return a segmented conjunctiva crop. It is separate from the mobile preview and provides no Hb estimate. The [original regression study](docs/ANEMIA_RESEARCH.md) and subsequent paired analysis run offline. The earlier CP-AnemiC classification card uses different labels and data.
 
 ### Wound assessment
 
@@ -74,7 +82,7 @@ flowchart TD
 ```
 
 - **No clinical classification is shown.** The current preview response is fixed at `"Inconclusive — clinical model not validated"` with no diagnostic claim.
-- **The research path is offline.** Training/evaluation scripts and model cards do not feed the live scan response.
+- **Research stays separate.** Offline training and opt-in research endpoints never supply the ordinary scan result.
 - **Optional GPT-4o recommendations are gated off.** `RecommendationService` exists behind `Recommendation:Enabled` (disabled by default), has no current scan endpoint caller, and is intended only for non-diagnostic guidance.
 
 ## System architecture
@@ -103,7 +111,7 @@ flowchart TB
         Normalize["Image normalisation"]
         Preview["Research-preview detect endpoints<br/>fixed inconclusive result"]
         Support["Capture guidance · local OCR<br/>model readiness status"]
-        SkinTriage["Research skin triage endpoint<br/>not called by scan flow"]:::optional
+        SkinTriage["Skin research and conjunctiva ROI<br/>isolated from scans"]:::optional
     end
 
     Research["Offline research pipeline<br/>training, evaluation, aggregate model cards"]:::research
@@ -179,6 +187,10 @@ The validation figures above are separate from the held-out results. See the [hi
 
 ### Anaemia research
 
+- **Segmentation.** The MobileNetV3-Small U-Net achieved mean Dice 0.8205 on 38 development images from 23 provider patient groups. One image failed the separate ROI quality checks. See the [cohort, training and paired results](docs/ANEMIA_PHASE3C.md).
+- **Haemoglobin.** The two frozen colour regressors were applied to the same accepted images. Errors vary by training site. Segmentation overlap and continuous Hb error cannot establish binary screening accuracy.
+- **Earlier classification experiment.** The following two points apply only to the historical CP-AnemiC card.
+
 - **`anemia-hybrid-v1`:** frozen ConvNeXt-Tiny features + PCA(32) + conjunctival colour features + logistic regression. Internal **image-level** CP-AnemiC conjunctival test (53 images): **69.94% balanced accuracy**, **67.92% ordinary accuracy**, anaemic recall 81.82%, specificity 58.06%, ROC AUC 0.7566; validation balanced accuracy 59.70%.
 - **Boundary:** patient identifiers are unavailable, so the split is not patient-independent. The source is a paediatric Ghana cohort under academic-use terms; there is no external test, no clinical haemoglobin/ground-truth review, and no clinical approval.
 
@@ -191,7 +203,7 @@ The validation figures above are separate from the held-out results. See the [hi
 
 Separate exploratory notes cover posture, external-eye/conjunctivitis, retina/fundus, tongue, and nail/haemoglobin research. None is clinically validated; several remain blocked on label availability, permissions, or patient mapping.
 
-**Bottom line:** all governance flags remain `clinical_approved=false`, `legal_approved=false`, `privacy_approved=false`, and `training_authorized=false`; model cards also record `commercial_release_allowed=false`. Clinical inference remains disabled.
+**Research cards.** Recorded governance flags include `clinical_approved=false`, `legal_approved=false`, `privacy_approved=false`, and `training_authorized=false`; model cards also record `commercial_release_allowed=false`. Clinical inference remains disabled.
 
 ## Application features
 
@@ -252,6 +264,23 @@ docker compose up -d --build
 - Prefer running components directly? Use the [Development guide](docs/DEVELOPMENT.md) and [Local setup](docs/LOCAL_SETUP.md). Use `.env.example` and `ai-server/.env.example` for local overrides, and never commit real secrets or patient data.
 - Compose defaults are for local development only; do not expose them as a public deployment. See [Deployment notes](docs/DEPLOYMENT.md).
 
+### Run the mobile client
+
+With the gateway running, set the device-reachable API URL as described in the [development guide](docs/DEVELOPMENT.md). From the repository root run
+
+```bash
+cd apps/mobile
+npm ci
+npm start
+```
+
+### Optional private research models
+
+Use Python 3.11 from `ai-server` with `python -m pip install -r requirements.txt -r anemia_research/requirements.txt`. For a direct local service, set a generated `AI_API_KEY` matching the gateway's `AiServer__ApiKey` and run `python -m uvicorn main:app --host 127.0.0.1 --port 8000`. Keep checkpoints outside Git and provision only authorized copies.
+
+- **Skin.** Set `AI_FIVE_CLASS_SKIN_CHECKPOINT_PATH` to the pinned MobileNetV3-Large file. Follow the [demo protocol](docs/skin-research.md) for the Compose mount, Development-only gateway switch, Admin authentication, synthetic-input declaration and audit test. Public weight redistribution remains unresolved.
+- **Anaemia.** For the internal ROI service set both `AI_ANEMIA_CONJUNCTIVA_CHECKPOINT_PATH` and `AI_ANEMIA_CONJUNCTIVA_CHECKPOINT_SHA256` from an independently verified manifest. An authenticated `GET /api/v1/research/anemia/conjunctiva-roi/status` checks segmentation readiness. The separate `GET /api/v1/models/anemia/status` stays disabled for Hb screening. No .NET or mobile route forwards images to this segmenter.
+
 ## Documentation
 
 | Guide | What it covers |
@@ -282,7 +311,7 @@ docker compose up -d --build
 
 - **No clinical validation or approval, and no production readiness.** Clinical inference is disabled; optional GPT-4o recommendations are disabled by default.
 - **Proposal gaps:** the five-class research demo is isolated from patient scans. Five-stage wound classification, coin-calibrated measurement and haemoglobin-based validation are still outstanding.
-- **Evidence gaps:** small, internal, and often single-source cohorts; unresolved patient identity and source licences; image-level five-class skin and anaemia splits; no provider test masks for wound research; no external local/device validation cohort.
+- **Evidence gaps:** small, internal, and often single-source cohorts; unresolved patient identity and source licences; image-level five-class skin and legacy CP-AnemiC splits; no provider test masks for wound research; no external local/device validation cohort.
 - **Integration and operations gaps:** live SMTP, Google OAuth, cloud storage, and physical-device acceptance still require configuration and manual verification. Production key management, backup/restore validation, monitoring/retention, and compliance review remain open. Local Compose includes a Redis 7 service that current backend code does not use.
 - **Reproducibility limits:** research datasets, checkpoints, and private artifacts are intentionally not committed; results cannot be reproduced without separately obtained, permitted data.
 
