@@ -17,7 +17,7 @@ Artificial Intelligence Lab Final Project (Semester 4), Session 2025–2028.
 
 ## What the application contains
 
-A multi-surface prototype: an Expo/React Native mobile app, a React/Vite web admin, a .NET 9 API gateway, a FastAPI AI service, SQLite (default) or PostgreSQL, local file storage, and optional Azure Blob. The gateway controls access, consent and the result a user can receive. A single fail-closed clinical policy gate accepts only policy-compatible upstream responses. All ordinary scan results are the fixed inconclusive research preview; no confidence value, diagnosis, urgency score or next-scan guidance is surfaced.
+A multi-surface prototype: an Expo/React Native mobile app, a React/Vite web admin, a .NET 9 API gateway, a FastAPI AI service, SQLite (default) or PostgreSQL, local file storage, and optional Azure Blob. The gateway controls access, consent and the result a user can receive. The gateway applies [ClinicalScanPolicy](backend/MediScan.Core/Services/ClinicalScanPolicy.cs) to ordinary scans. All ordinary scan results are the fixed inconclusive research preview; no confidence value, diagnosis, urgency score or next-scan guidance is surfaced.
 
 A scan is treated as a photo record and research preview. The mobile app sends the image to the authenticated .NET gateway. The gateway validates the request, sanitises the image, calls the internal FastAPI normalization and preview endpoints, applies the clinical policy gate, and stores the safe result with an audit trail.
 
@@ -25,11 +25,15 @@ Research endpoints are opt-in and separate from patient scans. The FastAPI servi
 
 ## The three proposal modules
 
-The proposal targets five-class skin classification (Melanoma, BCC, BKL, NV, Eczema) with explicit benign and inflammatory classes, binary anaemia screening from lower-eyelid pallor, and five-stage wound healing classification with coin-calibrated area. Proposal targets: skin accuracy >= 85% and macro-F1 >= 0.80 (melanoma recall >= 0.85), anaemia accuracy >= 85% and sensitivity >= 85%, wound stage accuracy >= 80%, and latency <= 5 seconds per scan. Measured progress, with limits:
+The proposal targets five-class skin classification (Melanoma, BCC, BKL, NV, Eczema) with explicit benign and inflammatory classes, binary anaemia screening from lower-eyelid pallor, and five-stage wound healing classification with coin-calibrated area. Proposal targets: skin accuracy >= 85% and macro-F1 >= 0.80 (melanoma recall >= 0.85), anaemia accuracy >= 85% and sensitivity >= 85%, wound stage accuracy >= 80%, and latency <= 5 seconds per scan. See the [model evidence matrix](docs/PROPOSAL_ALIGNMENT.md#model-evidence-matrix) for the populations and evidence gaps.
 
 ### Skin
 
-Offline internal evaluation (image-level, development split): MobileNetV3-Large classified 2,591 of 2,668 images (97.11%) with macro F1 96.60%; it missed 2 of 462 melanoma-labelled images. A dimensions-only lookup matched 85.16% of validation labels. There is no independent lesion evaluation, patient-level validation or clinical validation. The proposal's EfficientNet-B3 principal classifier and YOLOv8n ROI are not wired into the live flow.
+On the [internal image-level held-out test](docs/skin-internal-results.md), MobileNetV3-Large matched 2,591 of 2,668 folder labels (97.11% accuracy, 96.60% macro F1). It missed 2 of 462 melanoma-labelled images. **97.11% measures agreement on that partition.** Real-world clinical accuracy and the independence of test patients and lesions remain unknown.
+
+The separate [development audit](docs/skin-research.md) found that original image dimensions alone predicted 2,272 of 2,668 **validation** labels (85.16%). Development training and validation shared 236 matched lesion IDs. Resizing can leave source, background and acquisition cues intact. These findings raise serious concerns about shortcuts and generalization. They do not establish that the CNN used those cues, that test lesions overlapped or that the score was miscalculated.
+
+The proposed EfficientNet-B3 principal classifier and YOLOv8n region crop are absent from ordinary scans. The optional MobileNet demo is separate.
 
 ### Anaemia
 
@@ -62,6 +66,8 @@ Run the mobile client from the repository root with `cd apps/mobile`, `npm ci`, 
 | [Architecture](docs/ARCHITECTURE.md) | Components, interfaces, scan data flow, local topology |
 | [Development guide](docs/DEVELOPMENT.md) | Per-component setup, checks, environment configuration |
 | [Local setup](docs/LOCAL_SETUP.md) | Detailed local/Codespaces setup |
+| [Integration history](docs/INTEGRATION_HISTORY.md) | PR heads, integration merges and complete incoming commit log |
+| [Clinical validation plan](docs/CLINICAL_VALIDATION_PLAN.md) | Clinical partners, cohort requirements and evaluation design |
 | [Module evidence](docs/MODULE_EVIDENCE.md) | What the three models measure, evidence limits, reproducibility |
 | [Skin research](docs/skin-research.md) | Skin experiments, caveats and licence notes |
 | [Skin internal results](docs/skin-internal-results.md) | Skin evaluation numbers |
@@ -86,7 +92,7 @@ Run the mobile client from the repository root with `cd apps/mobile`, `npm ci`, 
 
 ## Security, privacy, and responsible use
 
-- A single fail-closed clinical policy gate accepts only policy-compatible upstream responses; malformed, unapproved or approval-claiming payloads are discarded.
+- The gateway checks the inconclusive result text, zero score, absence of follow-up timing and top-level clinical flags. These checks do not validate arbitrary recommendation text or nested metadata.
 - All preview modules return a fixed inconclusive research result with no confidence value, diagnosis, urgency score or next-scan guidance.
 - Governance flags stay false: clinical_approved=false, legal_approved=false, privacy_approved=false, training_authorized=false; model cards add commercial_release_allowed=false.
 - Access controls: mobile uses JWT bearer tokens with refresh rotation; web admin uses HttpOnly cookies with CSRF validation; the backend enforces role checks and doctor-patient consent.
