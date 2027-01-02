@@ -8,6 +8,7 @@ import useAuthStore from '../../store/authStore';
 import Button from '../../components/common/Button';
 import { Colors } from '../../theme/colors';
 import { SCAN_MODULES } from '../../types';
+import { canAccessDoctorPortal, isAdminRole } from '../../utils/roleAccess';
 
 export default function ProfileScreen() {
   const router = useRouter();
@@ -131,8 +132,32 @@ export default function ProfileScreen() {
 
         {/* Settings & Logout */}
         <View style={{ paddingHorizontal: 20, marginTop: 28, gap: 10 }}>
+          {canAccessDoctorPortal(user?.role) && (
+            <TouchableOpacity
+              onPress={() => router.push('/doctor')}
+              style={{
+                backgroundColor: Colors.bgCard,
+                borderRadius: 14, padding: 16,
+                flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+                borderWidth: 1, borderColor: Colors.border,
+              }}
+            >
+              <Text style={{ color: Colors.textSecondary, fontSize: 14 }}>Doctor Portal</Text>
+              <Text style={{ color: Colors.textMuted }}>›</Text>
+            </TouchableOpacity>
+          )}
+          {isAdminRole(user?.role) && (
+            <View style={{
+              backgroundColor: Colors.bgCard,
+              borderRadius: 14, padding: 16,
+              borderWidth: 1, borderColor: Colors.border,
+            }}>
+              <Text style={{ color: Colors.textSecondary, fontSize: 14, lineHeight: 20 }}>
+                Administration is handled through the web-admin dashboard.
+              </Text>
+            </View>
+          )}
           {[
-            ...(user?.role === 'Doctor' || user?.role === 'Admin' ? [{ label: '👨‍⚕️ Doctor Portal', action: () => router.push('/doctor') }] : []),
             { label: '🔐 Doctor Access Requests', action: () => router.push('/doctor/consents') },
             { label: '📋 Account Activity', action: () => router.push('/profile/activity') },
             { label: '📦 My Data & Sessions', action: () => router.push('/profile/data') },

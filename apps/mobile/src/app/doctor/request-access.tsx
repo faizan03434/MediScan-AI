@@ -11,14 +11,19 @@ import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useQueryClient } from '@tanstack/react-query';
 import doctorService from '../../services/doctorService';
+import useAuthStore from '../../store/authStore';
 import Button from '../../components/common/Button';
 import Card from '../../components/common/Card';
 import { Colors } from '../../theme/colors';
 import { SCAN_MODULES } from '../../types';
+import { canAccessDoctorPortal, isAdminRole } from '../../utils/roleAccess';
 
 export default function RequestAccessScreen() {
   const router = useRouter();
   const qc = useQueryClient();
+  const { user } = useAuthStore();
+  const isDoctor = canAccessDoctorPortal(user?.role);
+  const isAdmin = isAdminRole(user?.role);
 
   const [patientEmail, setPatientEmail] = useState('');
   const [message, setMessage] = useState('');
@@ -32,6 +37,24 @@ export default function RequestAccessScreen() {
       prev.includes(type) ? prev.filter(t => t !== type) : [...prev, type],
     );
   };
+
+  if (!isDoctor) {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: Colors.bgDark, justifyContent: 'center', alignItems: 'center', padding: 24 }}>
+        <Text style={{ color: Colors.textPrimary, fontSize: 18, fontWeight: '700', textAlign: 'center' }}>
+          {isAdmin ? 'Admin Account' : 'Doctor Access Only'}
+        </Text>
+        <Text style={{ color: Colors.textSecondary, fontSize: 14, textAlign: 'center', marginTop: 8 }}>
+          {isAdmin
+            ? 'Administration is handled through the web-admin dashboard.'
+            : 'This section is for verified doctors only.'}
+        </Text>
+        <TouchableOpacity onPress={() => router.back()} style={{ marginTop: 24 }}>
+          <Text style={{ color: Colors.primary }}>Go Back</Text>
+        </TouchableOpacity>
+      </SafeAreaView>
+    );
+  }
 
   const handleSubmit = async () => {
     if (!patientEmail.trim() || !patientEmail.includes('@')) {
