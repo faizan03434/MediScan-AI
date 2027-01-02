@@ -14,6 +14,30 @@ The 157 provider test photos have no masks. The ZIP's whole-file hash checks the
 
 The runner preserves provider assignments. It rejects whole cross-partition RGB groups (19 images) and same-partition groups with contradictory masks (30 images). Two cross-partition near-match pairs (four images) were quarantined using 63 non-DC low-frequency DCT bits, Hamming distance at most four. Similarity is a review flag. It does not establish identity. The remaining 445 training and 109 validation examples are image-level development evidence. Do not pool these with the historical 439/109 cohort. Membership has not been matched and this development-only audit did not repeat historical test-pixel checks.
 
+## Stage classification readiness
+
+No five-stage wound-healing classifier was trained or enabled. The API keeps `stage=null`, `stage_status=unavailable` and `area_cm2=null`. The archive's `annotations/annotations.json` contains 607 images and 971 binary regions in one category (`wound`); its description confirms treatment photos from leprosy patients but supplies no stage labels, patient/visit identifiers or physical scale. The single `imgs/` folder has 764 canonical photos and `masks/` has 607 binary masks.
+
+The `syedaadnanali99/wound-healing-stages` reference in the legacy folder script is not publicly reachable: metadata and file listings returned HTTP 403, the public page returned 404 and the owner currently has no public datasets. Its availability, licence, label provenance and patient grouping therefore remain unverified. Public alternatives inspected through Kaggle metadata also do not match the proposed five-stage taxonomy: `sinemgokoz/pressure-ulcers-stages` has six pressure-ulcer categories (Stages I–IV, Unstageable, SDTI); `ibrahimfateen/wound-classification` has an unknown licence and no description; `abdulazizalghaili/postoperative-wound-infection` describes infection-status filenames and inconsistent subclass polygons; and `archanarajanr/chronic-wound-datset` has no description and GPL-2.0 metadata. `katjalwenstein/woundhealing` and `lesves/annotated-wound-healing-assay-segmentations` are in-vitro scratch-assay microscopy, not clinical healing stages; keep them excluded from phone-camera training. None was downloaded for training, and a focused local asset search found no stage-labelled wound dataset or manifest.
+
+`wound_research.stage_readiness` audits a local candidate directory and optional manifest without training or enabling inference:
+
+```sh
+python -m wound_research.stage_readiness "$DATASET" --manifest "$MANIFEST" --output "$NEW_REPORT"
+```
+
+A manifest must declare `label_provenance`, all five `stage_definitions`, `patient_identity_verified: true` and rows containing `image_path`, `stage`, `split`, `patient_id` and `visit_id`. The audit reports exact-image duplicates by decoded RGB size and pixels, cross-class and cross-split duplicates, missing classes by split, manifest/folder mismatches, invalid or missing paths, and patient/visit crossings of splits. It treats the manifest as authoritative and never falls back to folder names for missing or invalid rows. `Healing` is not an alias for `Healed`: both folder and manifest uses are rejected with a `healing_is_not_healed` blocker. Exit is fail-closed: any blocker sets `training_ready=false`, and `clinical_ready` and `stage_inference_enabled` stay false even when synthetic metadata passes. A passing declarative audit is not clinical validation or licence clearance. No qualified five-stage dataset with patient/visit groups and adjudicated labels has been established locally.
+
+### Standalone Kaggle bundle reproducibility
+
+From `ai-server`, the queued 256-pixel development kernel can be regenerated from this branch without datasets, weights or credentials:
+
+```sh
+python -m wound_research.phase2 "$ARCHIVE" "$BASE/manifest.json" "$NEW_KERNEL" --bundle "$JOB"
+```
+
+With archive SHA-256 `c64a2c198203e173d69213c1de13a857090578b69740f02246117ff56e441ccd` and manifest SHA-256 `8e4624b0fe64cc615f3c0e0ce21620b2d629893df87fb209d7513eb4dbd8f856`, regeneration on 2 January 2027 produced `train.py` byte-identical to `phase2-01/kernel/train.py` (SHA-256 `748760e355ad26cf0e23382eac5093c39373519d5af86ff22539062619422fc5`) and `kernel-metadata.json` byte-identical as well (SHA-256 `ba6d848551070813cdc3c83c880700b03d6672a026210c9e2b07fe7639f40bd0`). The embedded selector contains 554 keys and development content digest `70813738e1c877050cb5d12885a3a293e6060ce9b1a9891a5cde43e8109122dd`. The generated metadata remains private, GPU-enabled and reads only the public CO2Wounds-V2 mirror.
+
 ## Development experiment
 
 The [historical comparison](TRAINING_UPDATE_2026_10_25.md) reports original-mask Dice/IoU of 0.66664/0.54485 for the earlier 96-pixel checkpoint and 0.69830/0.57752 for its 128-pixel warm start. These are historical figures. Those weights were unavailable in this checkout.

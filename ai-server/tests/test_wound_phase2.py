@@ -1,6 +1,7 @@
 """Synthetic controls for the high-resolution study and offline scale checks."""
 
 from dataclasses import replace
+import json
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -105,3 +106,30 @@ def test_planar_phantom_sensitivity():
     s = experiment()["summary"]
     assert s["0"]["n"] == 9
     assert 0 < s["0"]["mae_cm2"] < s["1"]["mae_cm2"]
+
+
+def test_bundle_generates_private_compilable_kernel(tmp_path):
+    spec = dict(keys=["a" * 24], content="b" * 64)
+    out = tmp_path / "bundle"
+    phase2.bundle(out, "owner/private-wound-smoke", spec)
+    code = (out / "train.py").read_text(encoding="utf-8")
+    assignments = [line for line in code.splitlines() if line.startswith("BUNDLE = ")]
+    assert assignments == ["BUNDLE = " + repr(spec)]
+    compile(code, "train.py", "exec")
+    assert phase2.BUNDLE is None
+    metadata = json.loads((out / "kernel-metadata.json").read_text(encoding="utf-8"))
+    assert metadata == dict(
+        id="owner/private-wound-smoke",
+        title="Private Wound Smoke",
+        code_file="train.py",
+        language="python",
+        kernel_type="script",
+        is_private=True,
+        enable_gpu=True,
+        enable_internet=True,
+        dataset_sources=[phase2.MIRROR],
+        competition_sources=[],
+        kernel_sources=[],
+    )
+    with pytest.raises(FileExistsError):
+        phase2.bundle(out, "owner/private-wound-smoke", spec)
