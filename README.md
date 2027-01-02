@@ -2,7 +2,7 @@
 
 # MediScan AI
 
-**AI-Powered Multi-Disease Health Screening Application**
+**Image screening research prototype for skin, anaemia and wounds**
 
 *Artificial Intelligence Lab Final Project · Session 2025–2028*<br/>
 *Department of Computer Science · University of Engineering and Technology*
@@ -165,6 +165,8 @@ How research is actually evaluated in this repository:
 
 ## Research status and experimental work
 
+[What the three models measure](docs/MODULE_EVIDENCE.md) explains the results, evidence limits and private model setup. Skin predicts a category, eyelid and wound segmentation locate pixels, and separate colour experiments estimate haemoglobin. These tasks have different success measures.
+
 The repository includes research code, aggregate model cards, and reports. Results below are **internal research observations**, not product accuracy, clinical accuracy. See [AI research](docs/AI_RESEARCH.md), [training update](docs/TRAINING_UPDATE_2026_10_25.md), and [implementation status](docs/IMPLEMENTATION_STATUS.md).
 
 ### Skin research
@@ -254,7 +256,14 @@ This repository records academic project work. It does not imply clinical endors
 
 **Prerequisites:** .NET SDK 9+, Node.js 20+ (CI uses Node 22), Python 3.11 for the AI server, and optional Docker Desktop. See the [Development guide](docs/DEVELOPMENT.md) for database, environment, OAuth/SMTP, and test details.
 
-**Start the local backend stack** from the repository root:
+Start from the integration branch for the skin and anaemia research code. In a fresh directory run
+
+```bash
+git clone --branch Bilal https://github.com/faizan03434/MediScan-AI.git
+cd MediScan-AI
+```
+
+Start the local backend stack from the repository root
 
 ```bash
 docker compose up -d --build
@@ -282,6 +291,8 @@ Use Python 3.11 from `ai-server` with `python -m pip install -r requirements.txt
 - **Anaemia.** For the internal ROI service set both `AI_ANEMIA_CONJUNCTIVA_CHECKPOINT_PATH` and `AI_ANEMIA_CONJUNCTIVA_CHECKPOINT_SHA256` from an independently verified manifest. An authenticated `GET /api/v1/research/anemia/conjunctiva-roi/status` checks segmentation readiness. The separate `GET /api/v1/models/anemia/status` stays disabled for Hb screening. No .NET or mobile route forwards images to this segmenter.
 
 ## Documentation
+
+The [module evidence guide](docs/MODULE_EVIDENCE.md) links the merged skin and anaemia work and the separate [wound contribution](https://github.com/faizan03434/MediScan-AI/pull/11). Check which branch you have before provisioning a checkpoint.
 
 | Guide | What it covers |
 | --- | --- |
