@@ -46,6 +46,24 @@ def _key(value: str) -> str:
     return " ".join(value.strip().casefold().replace("_", "-").split())
 
 
+def _has_identifier(value: Any) -> bool:
+    # A literal placeholder does not establish a patient or visit group.
+    return isinstance(value, str) and _key(value).replace(" ", "-") not in {
+        "",
+        "unknown",
+        "unassigned",
+        "not-reviewed",
+        "not-available",
+        "not-available-locally",
+        "none",
+        "null",
+        "na",
+        "n/a",
+        "tbd",
+        "pending",
+    }
+
+
 def canonical_stage(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
@@ -227,8 +245,8 @@ def _read_manifest(
             blockers.add("invalid_manifest_split")
         patient = row.get("patient_id")
         visit = row.get("visit_id")
-        patient_ok = isinstance(patient, str) and bool(patient.strip())
-        visit_ok = isinstance(visit, str) and bool(visit.strip())
+        patient_ok = _has_identifier(patient)
+        visit_ok = _has_identifier(visit)
         if not (patient_ok and visit_ok):
             invalid_identities += 1
             blockers.add("manifest_identity_missing")

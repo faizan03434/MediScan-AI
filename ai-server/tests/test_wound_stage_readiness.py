@@ -352,3 +352,22 @@ def test_private_manifest_rows_and_paths_stay_out_of_logs(
     report = json.loads(logged)
     assert report["image_files"] == report["decoded_images"] == 16
     assert "ambiguous_label_paths" in report["blockers"]
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("patient_id", " Unknown "),
+        ("patient_id", "not_available"),
+        ("visit_id", "N/A"),
+    ],
+)
+def test_placeholder_is_not_a_group(tmp_path, field, value):
+    root = tmp_path / "dataset"
+    rows = valid_dataset(root)
+    rows[0][field] = value
+    path = write_manifest(tmp_path / "data.json", valid_manifest(rows))
+    result = readiness.audit_dataset(root, path)
+    assert not result["training_ready"]
+    assert "manifest_identity_missing" in result["blockers"]
+    assert result["manifest"]["invalid_identity_rows"] == 1
