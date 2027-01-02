@@ -18,5 +18,5 @@ public sealed class FiveClassSkinResult
 
 public interface IFiveClassSkinResearchService
 {
-    Task<FiveClassSkinResult> PredictAsync(Stream image, string contentType, CancellationToken cancellationToken);
+    Task<FiveClassSkinResult> PredictAsync(Stream image, string contentType, CancellationToken cancellationToken, string declaration = "synthetic");
 }

@@ -123,12 +123,13 @@ public sealed class TestApiHost : IAsyncDisposable
         _redactions = [JwtSecret, aiApiKey];
     }
 
-    public static async Task<TestApiHost> StartAsync(string label, string aiBaseUrl, string aiApiKey, bool fiveClassDemo = false, bool woundDemo = false)
+    public static async Task<TestApiHost> StartAsync(string label, string aiBaseUrl, string aiApiKey, bool fiveClassDemo = false, bool woundDemo = false,
+        bool conjunctivaDemo = false, bool allowAuthorized = false)
     {
         var host = new TestApiHost(label, aiBaseUrl, aiApiKey);
         try
         {
-            await host.StartProcessAsync(fiveClassDemo, woundDemo);
+            await host.StartProcessAsync(fiveClassDemo, woundDemo, conjunctivaDemo, allowAuthorized);
             return host;
         }
         catch
@@ -221,7 +222,7 @@ public sealed class TestApiHost : IAsyncDisposable
 
     internal bool SensitiveOutput { get; private set; }
 
-    private async Task StartProcessAsync(bool fiveClassDemo, bool woundDemo)
+    private async Task StartProcessAsync(bool fiveClassDemo, bool woundDemo, bool conjunctivaDemo, bool allowAuthorized)
     {
         Directory.CreateDirectory(TempRoot);
         var port = GetFreePort();
@@ -270,6 +271,8 @@ public sealed class TestApiHost : IAsyncDisposable
         psi.Environment["Email__Smtp__Username"] = "";
         psi.Environment["Email__Smtp__Password"] = "";
         psi.Environment["Authentication__Google__ClientIds__0"] = "";
+        psi.Environment["Research__ConjunctivaDemo"] = conjunctivaDemo.ToString();
+        psi.Environment["Research__AllowAuthorizedImages"] = allowAuthorized.ToString();
         psi.Environment["Research__WoundDemo"] = woundDemo.ToString();
         psi.Environment["Research__FiveClassDemo"] = fiveClassDemo.ToString();
         psi.Environment["AiServer__Url"] = AiBaseUrlForProcess;

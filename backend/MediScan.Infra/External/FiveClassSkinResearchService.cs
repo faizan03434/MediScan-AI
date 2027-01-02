@@ -53,7 +53,7 @@ public sealed class FiveClassSkinResearchService : IFiveClassSkinResearchService
     }
 
     public async Task<FiveClassSkinResult> PredictAsync(
-        Stream image, string contentType, CancellationToken cancellationToken)
+        Stream image, string contentType, CancellationToken cancellationToken, string declaration = "synthetic")
     {
         if (image is null)
             throw new ArgumentException(InvalidImageMessage);
@@ -64,14 +64,17 @@ public sealed class FiveClassSkinResearchService : IFiveClassSkinResearchService
         if (string.IsNullOrWhiteSpace(_apiKey) || _apiKey.Any(char.IsControl))
             throw new HttpRequestException(UnavailableMessage);
         ValidateBaseUrl();
+        var endpoint = ResolveEndpoint();
+        ResearchTransport.CheckDestination(endpoint, declaration);
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(RequestTimeout);
         using var buffered = await ReadBoundedImageAsync(image, deadline.Token);
-        using var request = new HttpRequestMessage(HttpMethod.Post, ResolveEndpoint())
+        using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
         {
             Content = BuildMultipartContent(buffered, normalizedContentType)
         };
+        request.Headers.Add("X-Research-Input", declaration);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _apiKey);
 
         HttpResponseMessage response;
@@ -96,8 +99,7 @@ public sealed class FiveClassSkinResearchService : IFiveClassSkinResearchService
         {
             if ((int)response.StatusCode is 400 or 413 or 415 or 422)
                 throw new ArgumentException(InvalidImageMessage);
-            if (!response.IsSuccessStatusCode)
-                throw new HttpRequestException(UnavailableMessage);
+            ResearchTransport.CheckResponse(response, UnavailableMessage);
 
             byte[] payload;
             try
@@ -108,7 +110,7 @@ public sealed class FiveClassSkinResearchService : IFiveClassSkinResearchService
             {
                 throw;
             }
-            catch (HttpRequestException)
+            catch (HttpRequestException ex) when (ex.StatusCode != System.Net.HttpStatusCode.BadGateway)
             {
                 throw new HttpRequestException(UnavailableMessage);
             }
@@ -188,7 +190,7 @@ public sealed class FiveClassSkinResearchService : IFiveClassSkinResearchService
     private static async Task<byte[]> ReadBoundedResponseAsync(HttpContent content, CancellationToken cancellationToken)
     {
         if (content.Headers.ContentLength > MaxResponseBytes)
-            throw new HttpRequestException(UnavailableMessage);
+            throw InvalidContract();
         await using var stream = await content.ReadAsStreamAsync(cancellationToken);
         using var payload = new MemoryStream();
         var buffer = new byte[8192];
@@ -196,7 +198,7 @@ public sealed class FiveClassSkinResearchService : IFiveClassSkinResearchService
         while ((count = await stream.ReadAsync(buffer.AsMemory(), cancellationToken)) != 0)
         {
             if (payload.Length + count > MaxResponseBytes)
-                throw new HttpRequestException(UnavailableMessage);
+                throw InvalidContract();
             payload.Write(buffer, 0, count);
         }
         return payload.ToArray();
@@ -211,7 +213,7 @@ public sealed class FiveClassSkinResearchService : IFiveClassSkinResearchService
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
-            throw new HttpRequestException(UnavailableMessage);
+            throw InvalidContract();
         }
     }
 
@@ -318,5 +320,5 @@ public sealed class FiveClassSkinResearchService : IFiveClassSkinResearchService
     }
 
     private static HttpRequestException InvalidContract() =>
-        new(UnavailableMessage);
+        new(UnavailableMessage, null, System.Net.HttpStatusCode.BadGateway);
 }

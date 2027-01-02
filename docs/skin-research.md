@@ -2,7 +2,7 @@
 
 The [internal test report](skin-internal-results.md) records the completed panel. All three models ran once. Preserve the original outputs for reporting. The partition has now been used and cannot serve as a fresh evaluation for changed models.
 
-This working-tree implementation is for private synthetic demonstrations. Clinical inference stays disabled. The ordinary Expo /scan submission, storage, history and recommendations do not use this route. The detector, confidence policy, patient-consent workflow and ONNX export described on proposal pages 7-12 are outside this demonstration.
+This implementation supports private Development model tests. Clinical inference stays disabled. The ordinary Expo /scan submission, storage, history and recommendations do not use this route. The detector, confidence policy, patient-consent workflow and ONNX export described on proposal pages 7-12 are outside this demonstration.
 
 ## Reproduce locally
 
@@ -27,7 +27,7 @@ docker compose @compose exec -T ai-server python -c "import hashlib, pathlib, os
 
 Wait for service startup before running the last command. Never print rendered Compose configuration containing secrets. For a local gateway use the loopback AI port and the same generated key.
 
-POST /api/v1/research/skin/five-class with a gateway JWT, X-Research-Input set to synthetic and one multipart image field named image. The declaration relies on the operator. It cannot establish consent. Only synthetic images are in scope. The gateway records SyntheticSkinDemoRequested with the actor before forwarding, without persisting an image or result in scan history. Framework multipart buffers may temporarily spool to disk. The AI service trusts the internal bearer credential and must remain private.
+POST /api/v1/research/skin/five-class with a gateway JWT, X-Research-Input set to synthetic and one multipart image field named image. The declaration relies on the operator. It cannot establish consent. Synthetic is the default. See [Development model tests](MANUAL_VERIFICATION.md#development-model-tests) for the separate authorized-image switches and declaration. The gateway records SyntheticSkinDemoRequested with the actor before forwarding, without persisting an image or result in scan history. Framework multipart buffers may temporarily spool to disk. The AI service trusts the internal bearer credential and must remain private.
 
 The internal request needs Content-Length. Maximum file size is 10 MiB, envelope 11 MiB. Still JPEG, PNG and WebP only, at most 20 MP, 10,000 pixels per side and 10:1 aspect ratio to bound short-edge resizing. Two concurrent requests per AI worker. A gateway cancellation or 45-second deadline cannot interrupt an already running PyTorch kernel. The response contains five uncalibrated softmax scores with mandatory human review. No diagnosis, urgency, advice, YOLO crop or 0.60 rule is applied.
 

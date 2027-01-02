@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     skin_model_version: str = "4class"
     skin_model_mode: str = "auto"
     # Set via AI_FIVE_CLASS_SKIN_CHECKPOINT_PATH; empty keeps the endpoint disabled.
+    allow_authorized_images: bool = False
     five_class_skin_checkpoint_path: str = ""
 
     # Optional private checkpoint for the research-only conjunctiva ROI segmenter.

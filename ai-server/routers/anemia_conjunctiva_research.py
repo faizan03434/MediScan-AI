@@ -11,6 +11,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from config import get_settings
 from utils.auth_utils import verify_api_key
+from utils.research_input import MODEL_UNAVAILABLE, require_research_input
 from utils.image_utils import validate_image_size
 
 _slots = BoundedSemaphore(1)
@@ -49,12 +50,15 @@ async def conjunctiva_roi_status(
 async def conjunctiva_roi_extract(
     request: Request,
     response: Response,
+    summary: bool = False,
     _: str = Depends(verify_api_key),
 ) -> dict:
+    require_research_input(request)
     service = _service(request)
     if service is None or not service.ready:
         raise HTTPException(
             status_code=503,
+            headers=MODEL_UNAVAILABLE,
             detail={
                 "error": "Conjunctiva ROI segmentation model is not configured",
                 "research_only": True,
@@ -85,12 +89,12 @@ async def conjunctiva_roi_extract(
             raw = await image.read(limit * 1024 * 1024 + 1)
             validate_image_size(raw, limit)
         response.headers["Cache-Control"] = "no-store"
-        return await run_in_threadpool(_extract, service, raw)
+        return await run_in_threadpool(_extract, service, raw, summary)
     finally:
         _slots.release()
 
 
-def _extract(service, raw):
+def _extract(service, raw, summary=False):
     from anemia_research.conjunctiva_service import ConjunctivaRoiError
 
     try:
@@ -105,6 +109,16 @@ def _extract(service, raw):
                 "disclaimer": DISCLAIMER,
             },
         )
+    if summary:
+        # The mobile gateway needs geometry only. Never serialize pixels or image IDs here.
+        return {
+            "research_only": True,
+            "clinical_approved": False,
+            "input_size": list(roi.input_size),
+            "bbox": list(roi.bbox),
+            "foreground_fraction": roi.foreground_fraction,
+            "checkpoint_sha256": roi.model_sha256,
+        }
     return {
         "research_only": True,
         "clinical_approved": False,

@@ -1,4 +1,3 @@
-using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
@@ -26,40 +25,9 @@ public sealed record WoundResearchResult(
 
 public sealed class WoundResearchService(HttpClient http, IConfiguration config)
 {
-    private const int MaxResponse = 2048;
-    private static HttpRequestException Invalid() => new("Wound research unavailable");
-
-    public async Task<WoundResearchResult> SegmentAsync(Stream image, string media, CancellationToken ct)
-    {
-        var url = config["AiServer:Url"] ?? config["AI_SERVER_URL"] ?? "http://localhost:8000";
-        var key = config["AiServer:ApiKey"] ?? config["AI_SERVER_API_KEY"];
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var host)
-            || host.Scheme is not ("http" or "https") || host.UserInfo.Length != 0
-            || host.Query.Length != 0 || host.Fragment.Length != 0
-            || string.IsNullOrWhiteSpace(key) || key.Any(char.IsWhiteSpace) || key.Any(char.IsControl))
-            throw Invalid();
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(45));
-        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(host, "/api/v1/research/wound/segment"));
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-        request.Headers.Add("X-Research-Input", "synthetic");
-        var multipart = new MultipartFormDataContent();
-        request.Content = multipart;
-        var part = new StreamContent(image);
-        part.Headers.ContentType = new MediaTypeHeaderValue(media);
-        multipart.Add(part, "image", "fixture");
-        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
-        if ((int)response.StatusCode is 400 or 413 or 415 or 422)
-            throw new ArgumentException("Image rejected");
-        if ((int)response.StatusCode != 200 || response.Content.Headers.ContentLength > MaxResponse
-            || response.Content.Headers.ContentType?.MediaType != "application/json")
-            throw Invalid();
-        await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token);
-        var buffer = new byte[MaxResponse + 1];
-        var length = await stream.ReadAtLeastAsync(buffer, buffer.Length, false, deadline.Token);
-        if (length > MaxResponse) throw Invalid();
-        return Parse(buffer.AsMemory(0, length));
-    }
+    public async Task<WoundResearchResult> SegmentAsync(Stream image, string media, CancellationToken ct, string declaration)
+        => Parse(await ResearchTransport.SegmentAsync(http, config, "/api/v1/research/wound/segment",
+            image, media, ct, declaration));
 
     public static WoundResearchResult Parse(ReadOnlyMemory<byte> raw)
     {
@@ -74,7 +42,7 @@ public sealed class WoundResearchService(HttpClient http, IConfiguration config)
                 || item.GetProperty("stage_status").GetString() != "unavailable"
                 || item.GetProperty("area_cm2").ValueKind != JsonValueKind.Null
                 || item.GetProperty("status").GetString() != "uncalibrated")
-                throw Invalid();
+                throw ResearchTransport.Invalid();
             int w = item.GetProperty("width").GetInt32(), h = item.GetProperty("height").GetInt32();
             var area = item.GetProperty("area_px").GetInt32();
             var status = item.GetProperty("mask_status").GetString();
@@ -85,12 +53,12 @@ public sealed class WoundResearchService(HttpClient http, IConfiguration config)
                 || (status == "empty") != (area == 0)
                 || (status == "interior" && area > (w-2)*(h-2))
                 || pin == null || !Regex.IsMatch(pin, @"\A[a-f0-9]{64}\z"))
-                throw Invalid();
+                throw ResearchTransport.Invalid();
             return new(w, h, area, status, pin);
         }
         catch (Exception ex) when (ex is InvalidOperationException or JsonException or KeyNotFoundException or FormatException)
         {
-            throw Invalid();
+            throw ResearchTransport.Invalid();
         }
     }
 }

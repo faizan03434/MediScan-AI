@@ -10,6 +10,7 @@ from services.five_class_skin_inference import (
     FiveClassSkinInferenceError,
 )
 from utils.auth_utils import verify_api_key
+from utils.research_input import MODEL_UNAVAILABLE, require_research_input
 from utils.image_utils import pil_from_bytes, validate_image_size
 
 router = APIRouter(prefix="/api/v1/research/skin", tags=["Skin Research Five-Class"])
@@ -44,6 +45,7 @@ async def predict_five_class(
     response: Response,
     _: str = Depends(verify_api_key),
 ) -> dict:
+    require_research_input(request)
     service = getattr(request.app.state, "five_class_skin_inference", None)
     if service is None or not service.ready:
         status = (
@@ -53,6 +55,7 @@ async def predict_five_class(
         )
         raise HTTPException(
             status_code=503,
+            headers=MODEL_UNAVAILABLE,
             detail={
                 "error": "Five-class skin model is not loaded",
                 "reason": status.get("reason"),

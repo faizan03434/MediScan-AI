@@ -221,7 +221,7 @@ class FiveClassSkinServiceTests(unittest.TestCase):
         client = TestClient(main.app)
         response = client.post(
             "/api/v1/research/skin/five-class",
-            headers={"Authorization": "Bearer internal-dev-key"},
+            headers={"Authorization": "Bearer internal-dev-key", "X-Research-Input": "synthetic"},
             files={"image": ("skin.png", b"not an image", "image/png")},
         )
         self.assertEqual(response.status_code, 400)
@@ -237,7 +237,7 @@ class FiveClassSkinServiceTests(unittest.TestCase):
         client = TestClient(main.app)
         response = client.post(
             "/api/v1/research/skin/five-class",
-            headers={"Authorization": "Bearer internal-dev-key"},
+            headers={"Authorization": "Bearer internal-dev-key", "X-Research-Input": "synthetic"},
             files={"image": ("skin.png", make_image_bytes(), "image/gif")},
         )
         self.assertEqual(response.status_code, 415)
@@ -253,7 +253,7 @@ class FiveClassSkinServiceTests(unittest.TestCase):
         client = TestClient(main.app)
         response = client.post(
             "/api/v1/research/skin/five-class",
-            headers={"Authorization": "Bearer internal-dev-key"},
+            headers={"Authorization": "Bearer internal-dev-key", "X-Research-Input": "synthetic"},
             files={"image": ("skin.png", make_image_bytes(), "IMAGE/PNG; charset=binary")},
         )
         self.assertEqual(response.status_code, 200)
@@ -271,7 +271,7 @@ class FiveClassSkinServiceTests(unittest.TestCase):
         client = TestClient(main.app)
         response = client.post(
             "/api/v1/research/skin/five-class",
-            headers={"Authorization": "Bearer internal-dev-key"},
+            headers={"Authorization": "Bearer internal-dev-key", "X-Research-Input": "synthetic"},
             files={"image": ("skin.png", make_image_bytes(), "image/png")},
         )
         self.assertEqual(response.status_code, 503)
@@ -285,7 +285,7 @@ class FiveClassSkinServiceTests(unittest.TestCase):
             client = TestClient(main.app)
             response = client.post(
                 "/api/v1/research/skin/five-class",
-                headers={"Authorization": "Bearer internal-dev-key"},
+                headers={"Authorization": "Bearer internal-dev-key", "X-Research-Input": "synthetic"},
                 files={"image": ("skin.png", make_image_bytes(), "image/png")},
             )
             self.assertEqual(response.status_code, 503)
@@ -310,7 +310,7 @@ class FiveClassSkinServiceTests(unittest.TestCase):
         client = TestClient(main.app)
         response = client.post(
             "/api/v1/research/skin/five-class",
-            headers={"Authorization": "Bearer internal-dev-key"},
+            headers={"Authorization": "Bearer internal-dev-key", "X-Research-Input": "synthetic"},
             files={"image": ("skin.png", make_image_bytes(), "image/png")},
         )
         self.assertEqual(response.status_code, 503)
@@ -339,7 +339,7 @@ class FiveClassSkinServiceTests(unittest.TestCase):
         item = ("image", ("skin.png", raw.getvalue(), "image/png"))
         for files, status in [([item], 413), ([item, item], 400)]:
             response = client.post("/api/v1/research/skin/five-class",
-                                   headers={"Authorization": "Bearer internal-dev-key"}, files=files)
+                                   headers={"Authorization": "Bearer internal-dev-key", "X-Research-Input": "synthetic"}, files=files)
             self.assertEqual(response.status_code, status)
 
     def test_endpoint_valid_request_returns_five_class_response(self) -> None:
@@ -353,7 +353,7 @@ class FiveClassSkinServiceTests(unittest.TestCase):
         client = TestClient(main.app)
         response = client.post(
             "/api/v1/research/skin/five-class",
-            headers={"Authorization": "Bearer internal-dev-key"},
+            headers={"Authorization": "Bearer internal-dev-key", "X-Research-Input": "synthetic"},
             files={"image": ("skin.png", make_image_bytes(), "image/png")},
         )
         self.assertEqual(response.status_code, 200)

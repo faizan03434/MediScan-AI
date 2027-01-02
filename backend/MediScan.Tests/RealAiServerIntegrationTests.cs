@@ -78,13 +78,14 @@ public sealed class FastAiServerFixture : IAsyncLifetime
     }
 
     internal bool SensitiveOutput { get; private set; }
-    private string? _checkpoint;
+    private string[] _checkpoints = [];
 
     public Task InitializeAsync() => StartAsync(null);
 
-    internal async Task StartAsync(string? checkpoint, string? woundPath = null, string? woundPin = null)
+    internal async Task StartAsync(string? checkpoint, string? woundPath = null, string? woundPin = null,
+        string? roiPath = null, string? roiPin = null, bool allowAuthorized = false)
     {
-        _checkpoint = checkpoint ?? woundPath;
+        _checkpoints = [.. new[] { checkpoint, woundPath, roiPath }.OfType<string>().Where(p => p.Length > 0)];
         var repoRoot = FindRepoRoot();
         var aiServerDir = Path.Combine(repoRoot, "ai-server");
         var python = ResolvePythonExecutable(aiServerDir);
@@ -115,6 +116,9 @@ public sealed class FastAiServerFixture : IAsyncLifetime
         psi.ArgumentList.Add(port.ToString());
         psi.ArgumentList.Add("--log-level");
         psi.ArgumentList.Add("warning");
+        psi.Environment["AI_ALLOW_AUTHORIZED_IMAGES"] = allowAuthorized.ToString();
+        psi.Environment["AI_ANEMIA_CONJUNCTIVA_CHECKPOINT_PATH"] = roiPath ?? "";
+        psi.Environment["AI_ANEMIA_CONJUNCTIVA_CHECKPOINT_SHA256"] = roiPin ?? "";
         psi.Environment["AI_WOUND_CHECKPOINT_PATH"] = woundPath ?? "";
         psi.Environment["AI_WOUND_CHECKPOINT_SHA256"] = woundPin ?? "";
         psi.Environment["AI_FIVE_CLASS_SKIN_CHECKPOINT_PATH"] = checkpoint ?? "";
@@ -184,7 +188,7 @@ public sealed class FastAiServerFixture : IAsyncLifetime
     {
         if (string.IsNullOrWhiteSpace(data)) return;
         // Never retain the test key or arbitrary binary content in diagnostics.
-        if (data.Contains(ApiKey) || (_checkpoint != null && data.Contains(_checkpoint)))
+        if (data.Contains(ApiKey) || _checkpoints.Any(data.Contains))
         {
             SensitiveOutput = true;
             return;

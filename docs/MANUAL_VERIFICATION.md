@@ -140,7 +140,7 @@ The wound synthetic demo requires the `X-Research-Input: synthetic` header and a
 
 ```bash
 curl -sS -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:8000/api/v1/research/wound/segment -H 'Authorization: Bearer <AI_API_KEY>' -F 'image=@synthetic.png'
-# Expected: 403 Synthetic demo input required
+# Expected: 403 Research input is not enabled
 ```
 
 With the synthetic header but no checkpoint configured:
@@ -154,8 +154,8 @@ The skin triage and five-class endpoints require a model and fail closed:
 
 ```bash
 curl -sS -o /dev/null -w '%{http_code}\n' -X POST -H 'Authorization: Bearer <AI_API_KEY>' -F 'image=@synthetic.png' http://127.0.0.1:8000/api/v1/research/skin/triage
-curl -sS -o /dev/null -w '%{http_code}\n' -X POST -H 'Authorization: Bearer <AI_API_KEY>' -F 'image=@synthetic.png' http://127.0.0.1:8000/api/v1/research/skin/five-class
-curl -sS -o /dev/null -w '%{http_code}\n' -X POST -H 'Authorization: Bearer <AI_API_KEY>' -F 'image=@synthetic.png' http://127.0.0.1:8000/api/v1/research/anemia/conjunctiva-roi
+curl -sS -o /dev/null -w '%{http_code}\n' -X POST -H 'Authorization: Bearer <AI_API_KEY>' -H 'X-Research-Input: synthetic' -F 'image=@synthetic.png' http://127.0.0.1:8000/api/v1/research/skin/five-class
+curl -sS -o /dev/null -w '%{http_code}\n' -X POST -H 'Authorization: Bearer <AI_API_KEY>' -H 'X-Research-Input: synthetic' -F 'image=@synthetic.png' http://127.0.0.1:8000/api/v1/research/anemia/conjunctiva-roi
 # All three: expected 503 (model not loaded / not configured)
 ```
 
@@ -188,34 +188,73 @@ Backend and gateway security:
 4. Confirm the clinical policy gate rejects any upstream response that claims clinical approval.
 5. Confirm no secrets are committed: check `git status` and search tracked files for key-like values.
 
-Research demo restrictions (manual):
+## Development model tests
 
-1. The wound synthetic demo on the gateway requires an Admin JWT and the `X-Research-Input: synthetic` header; a missing header returns HTTP 400.
-2. Without a configured checkpoint, the wound demo returns HTTP 503; with a configured checkpoint, only synthetic fixtures are accepted and no research image enters scan history.
-3. The conjunctiva ROI endpoint never returns an Hb estimate, anaemia label or medical advice.
+Use the existing **Medical Scans** screen. Ordinary capture and upload still save a fixed inconclusive preview. These separate tests use the same gallery, photo review and authenticated API client. They bypass scan creation, storage, advice and reminders.
+
+### Local services
+
+Use the integrated `Bilal` checkout. Install the Level 1 dependencies. Set process variables in private terminals. Use a generated secret of at least 32 random bytes encoded as hex for both `AI_API_KEY` and `AiServer__ApiKey`. Keep it off the phone. Use a separate random `Jwt__Secret` of at least 64 characters on the gateway. Never commit settings, credentials, examples or weights.
+
+Provision only approved private checkpoint copies. Check each file with `Get-FileHash -Algorithm SHA256 -LiteralPath $file`. Give FastAPI the path to the file on its own host. The skin loader pins the digest in code. Set the other two digest variables to the values below, never to an arbitrary download's digest.
+
+| App module | FastAPI path variable | SHA-256 variable and expected digest | Gateway switch |
+|---|---|---|---|
+| Skin Disease | `AI_FIVE_CLASS_SKIN_CHECKPOINT_PATH` | Built in · `7af984d23d4313eadc7f2527d606585123f7ff4f4ee6563e6e74c3e6de3c47c4` | `Research__FiveClassDemo=true` |
+| Anemia Detection | `AI_ANEMIA_CONJUNCTIVA_CHECKPOINT_PATH` | `AI_ANEMIA_CONJUNCTIVA_CHECKPOINT_SHA256` · `8f2eca0af12acccb6836b795b90eeb10230f064fde98f1e1aa800e46b9e320c4` | `Research__ConjunctivaDemo=true` |
+| Wound Measurement | `AI_WOUND_CHECKPOINT_PATH` | `AI_WOUND_CHECKPOINT_SHA256` · `96a7227786b854b335e2b46c5c0ccb5b2ac4b53342218cb7aa0e7d2408b6b67a` | `Research__WoundDemo=true` |
+
+1. In `ai-server` set `AI_ENVIRONMENT=development` and `AI_DEBUG=false`. Run `python -m uvicorn main:app --host 127.0.0.1 --port 8000` in the project environment. With the private bearer key, check `/health` → `skin_five_class_research.ready` and the two segmentation status routes above. A missing or mismatched checkpoint leaves that model unavailable.
+2. At the root set `ASPNETCORE_ENVIRONMENT=Development`, `AiServer__Url=http://127.0.0.1:8000` and the required gateway switches. Use an existing local Admin account. For a fresh local database, run `dotnet run --project backend/MediScan.API --no-launch-profile -- --initialize-database` and follow the [administrator provisioning instructions](OPERATIONS_RUNBOOK.md) before starting the gateway. Run `dotnet run --project backend/MediScan.API --no-launch-profile -- --urls http://127.0.0.1:5000`.
+3. Synthetic testing is the default once a module is enabled. For other images, **first** establish permission for this exact local use, remove identifiers and metadata, and exclude all patient records and reserved evaluation data. Only then set `AI_ALLOW_AUTHORIZED_IMAGES=true` on FastAPI and `Research__AllowAuthorizedImages=true` on the gateway. Restart both. An operator declaration cannot establish consent or detect a mislabelled photo. Use trusted devices and networks, protected temporary storage and no request-body logging, traffic recording or shared debugging sessions. Multipart processing can temporarily buffer files on disk.
+4. For Android over USB, authorize the development computer and run `adb reverse tcp:5000 tcp:5000`. From `apps/mobile` set `EXPO_PUBLIC_API_URL=http://127.0.0.1:5000/api/v1` and `EXPO_PUBLIC_RESEARCH_TESTS=true`. Run `npx expo start --clear` and open the development app. For a networked phone use a trusted HTTPS gateway URL ending in `/api/v1`. Plain HTTP over Wi-Fi is blocked for authorized images. Never expose FastAPI to the phone.
+
+### Check the output
+
+Sign in as **Admin**. Choose a module under **Medical Scans**, then **Experimental model test · Admin**. Choose the truthful declaration and a single JPEG, PNG or WebP up to 10 MiB. Check the image and declaration. Tap **Confirm and run model**. Use **Close test** to discard the view. Avoid live auto-capture for these checks.
+
+- **Skin** displays MobileNetV3-Large's top label and five uncalibrated scores. Even unrelated images can receive high scores.
+- **Anemia** uses a lower-eyelid photo. The 384 px MobileNetV3-Small U-Net returns mask coverage and padded crop bounds in oriented image pixels, with exclusive right and bottom edges. Poor or fragmented regions can be rejected. No image crop, Hb estimate or binary prediction goes to the app.
+- **Wound** displays the 96 px U-Net's foreground count at input resolution and whether the mask is empty, interior or touching the edge. Stage and physical area stay unavailable. The 256 px development candidate is outside this app contract.
+
+Check that history is unchanged and the audit contains the operator, module and declaration event without pixels or predictions. Verify a non-Admin is forbidden and disabling a module denies even Admin. A missing declaration gives 400 at the gateway and 403 at FastAPI. A missing model gives 503. Never change a real input's declaration to work around a refusal. Disable by clearing all research switches and checkpoint variables, restarting both services and restarting Expo without the public flag.
+
+### Compare the same bytes
+
+For an explicitly authorized, metadata-free image, set the private process variable `RESEARCH_IMAGE` to its filename and use Python in the AI environment on the host with both real-input switches enabled. Choose `skin/five-class`, `anemia/conjunctiva-roi?summary=true` or `wound/segment`. Inspect only locally. For synthetic images change the declaration to `synthetic`.
+
+```python
+import os
+from pathlib import Path
+import httpx
+
+route = "skin/five-class"
+path = Path(os.environ["RESEARCH_IMAGE"])
+mime = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}[path.suffix.lower()]
+headers = {"Authorization": "Bearer " + os.environ["AI_API_KEY"], "X-Research-Input": "authorized-research"}
+with path.open("rb") as photo:
+    response = httpx.post("http://127.0.0.1:8000/api/v1/research/" + route, headers=headers,
+                          files={"image": ("input", photo, mime)}, timeout=60, trust_env=False)
+if response.status_code == 200:
+    result = response.json()
+    print({k: result[k] for k in ("top_class", "probabilities", "bbox", "foreground_fraction", "area_px") if k in result})
+else:
+    print("HTTP", response.status_code)
+```
+
+Compare scores multiplied by 100 and rounded to three decimals, or compare the region bounds, mask coverage or pixel count. Phone pickers can recompress photos. Use identical bytes for a strict comparison. A match checks forwarding and formatting. It cannot measure clinical accuracy.
+
+For a repeatable synthetic check without a phone, build Release as above, install mobile dependencies and use Node 22+. Set `MEDISCAN_AI_PYTHON` to the AI interpreter, `MEDISCAN_MOBILE_RESEARCH_SMOKE=1` and `MEDISCAN_DEMO_CHECKPOINT`, `MEDISCAN_ROI_CHECKPOINT`, `MEDISCAN_WOUND_CHECKPOINT` to the three verified paths in order. From the root run `dotnet test backend/MediScan.Tests -c Release --no-build --filter FullyQualifiedName~ResearchWorkflowTests --logger "console;verbosity=detailed"`. This runs the mobile web upload and result code in Node with simulated platform and token storage, real local servers and an isolated database. It checks direct responses, safe rejection and history isolation. Clear the smoke variables afterward.
 
 ## Recording method
 
 Record every Level 1–2 command result so the verification is reproducible:
 
 1. Run all commands in a clean checkout of the integrated branch.
-2. Capture stdout/stderr of each command to a single text file (for example `verification.log`) and note the date, OS, and tool versions.
-3. For Level 3, record device/emulator model and OS version, screenshots, and the checklist result for each item.
+2. Record only redacted outcomes, dates, OS and tool versions. Exclude credentials, private paths and per-image outputs.
+3. For Level 3, record device/emulator model and OS version, synthetic-only screenshots, and the checklist result for each item.
 4. Use this table for the service/API checks:
 
 | Check | Command | Expected result | Result (pass/fail) | Notes |
 
 Suggested columns: check, command, expected, result, notes.
-
-## Research API-only testing guidance
-
-Private checkpoints, datasets and patient data are not required for the checks in this guide. The research endpoints can be probed with curl against the internal AI server only:
-
-- Without a valid API key, all endpoints that require authentication return HTTP 401.
-- With a valid API key but no checkpoint configured, model readiness endpoints report the models as not configured, and inference endpoints fail closed with HTTP 503.
-- `GET /api/v1/research/wound/status` reports `segmentation_ready: false`, `stage: null`, `stage_status: "unavailable"` and `area_cm2: null`.
-- `GET /api/v1/research/anemia/conjunctiva-roi/status` reports `ready: false` with reason `not_configured`.
-- `POST /api/v1/research/wound/segment` without the `X-Research-Input: synthetic` header returns HTTP 403; with the header but no model it returns HTTP 503.
-- `POST /api/v1/research/skin/triage`, `POST /api/v1/research/skin/five-class` and `POST /api/v1/research/anemia/conjunctiva-roi` return HTTP 503 when their models are not loaded.
-
-These probes verify that the research boundary fails closed. They do not load any model, evaluate any dataset, or touch private data.

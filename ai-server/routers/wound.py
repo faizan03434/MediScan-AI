@@ -1,4 +1,4 @@
-"""Synthetic segmentation demo. Ordinary wound submissions stay in screening_preview."""
+"""Restricted segmentation demo. Ordinary wound submissions stay in screening_preview."""
 
 from threading import BoundedSemaphore
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -6,6 +6,7 @@ from fastapi.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from config import get_settings
 from utils.auth_utils import verify_api_key
+from utils.research_input import MODEL_UNAVAILABLE, require_research_input
 from utils.image_utils import pil_from_bytes, validate_image_size
 
 router = APIRouter(prefix="/api/v1/research/wound", tags=["Wound research"])
@@ -60,11 +61,10 @@ def predict(engine, raw):
 async def segment_demo(
     request: Request, response: Response, _: str = Depends(verify_api_key)
 ):
-    if request.headers.getlist("X-Research-Input") != ["synthetic"]:
-        raise HTTPException(403, "Synthetic demo input required")
+    require_research_input(request)
     engine = getattr(request.app.state, "wound_research", None)
     if engine is None:
-        raise HTTPException(503, "Research model unavailable")
+        raise HTTPException(503, "Research model unavailable", headers=MODEL_UNAVAILABLE)
     settings = get_settings()
     limit = min(10, max(0, settings.max_image_size_mb))
     length = request.headers.get("content-length", "")

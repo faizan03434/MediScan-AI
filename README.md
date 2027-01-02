@@ -21,6 +21,8 @@ A multi-surface prototype: an Expo/React Native mobile app, a React/Vite web adm
 
 A scan is treated as a photo record and research preview. The mobile app sends the image to the authenticated .NET gateway. The gateway validates the request, sanitises the image, calls the internal FastAPI normalization and preview endpoints, applies the clinical policy gate, and stores the safe result with an audit trail.
 
+[Test a model in the existing app](docs/MANUAL_VERIFICATION.md#development-model-tests). A Development Admin can select a synthetic image or, with separate permission and configuration, a de-identified research image. Review it before upload. The app shows experimental skin scores, conjunctiva mask coverage or wound pixels without creating a patient scan. A successful upload checks the software. Accuracy requires a labelled evaluation cohort.
+
 Research endpoints are opt-in and separate from patient scans. The FastAPI service is internal and API-key protected; in Docker Compose it is published only on host loopback. The optional GPT-4o recommendation layer is disabled by default and has no production scan caller.
 
 ## The three proposal modules
@@ -92,7 +94,7 @@ Run the mobile client from the repository root with `cd apps/mobile`, `npm ci`, 
 
 ## Security, privacy, and responsible use
 
-- The gateway checks the inconclusive result text, zero score, absence of follow-up timing and top-level clinical flags. These checks do not validate arbitrary recommendation text or nested metadata.
+- The gateway accepts only fixed inconclusive text, zero confidence, no follow-up timing, known preview advice and flat, typed preview metadata for the selected module. Unexpected advice, duplicate keys, nested values and clinical claims trigger the safe fallback.
 - All preview modules return a fixed inconclusive research result with no confidence value, diagnosis, urgency score or next-scan guidance.
 - Governance flags stay false: clinical_approved=false, legal_approved=false, privacy_approved=false, training_authorized=false; model cards add commercial_release_allowed=false.
 - Access controls: mobile uses JWT bearer tokens with refresh rotation; web admin uses HttpOnly cookies with CSRF validation; the backend enforces role checks and doctor-patient consent.

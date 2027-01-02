@@ -28,7 +28,7 @@ from anemia_research.conjunctiva_service import (  # noqa: E402
     ConjunctivaRoi, ConjunctivaRoiError, ConjunctivaRoiService, roi_color_features,
 )
 
-AUTH = {"Authorization": "Bearer internal-dev-key"}
+AUTH = {"Authorization": "Bearer internal-dev-key", "X-Research-Input": "synthetic"}
 
 
 def _rows():
@@ -396,6 +396,17 @@ def test_fastapi_research_roi_endpoint_fail_closed_and_ready(tmp_path):
         body = ok.json()
         assert body["research_only"] is True and body["clinical_approved"] is False
         assert body["provenance"]["image_sha256"] == cj.sha256_bytes(png.getvalue())
+        summary = client.post(
+            url + "?summary=true", headers=AUTH,
+            files={"image": ("fixture.png", png.getvalue(), "image/png")},
+        )
+        assert summary.status_code == 200
+        assert summary.json() == {
+            "research_only": True, "clinical_approved": False,
+            "input_size": body["provenance"]["input_size"], "bbox": body["provenance"]["bbox"],
+            "foreground_fraction": body["provenance"]["foreground_fraction"],
+            "checkpoint_sha256": body["provenance"]["model_sha256"],
+        }
         decoded = Image.open(io.BytesIO(base64.b64decode(body["crop_png_base64"])))
         assert decoded.width > 0 and decoded.height > 0
         bad_type = client.post(

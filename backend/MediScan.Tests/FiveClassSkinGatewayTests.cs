@@ -151,7 +151,7 @@ public class FiveClassSkinGatewayTests
     {
         public int Calls { get; private set; }
         public Task<FiveClassSkinResult> PredictAsync(
-            Stream image, string contentType, CancellationToken cancellationToken)
+            Stream image, string contentType, CancellationToken cancellationToken, string declaration = "synthetic")
         {
             Calls++;
             throw new InvalidOperationException("Service should not be called.");
@@ -498,7 +498,10 @@ public class FiveClassSkinGatewayTests
         });
         using var controllerClient = new HttpClient(controllerHandler) { Timeout = TimeSpan.FromSeconds(5) };
         var controller = Controller(Service(controllerClient));
-        AssertUnavailable(await controller.Predict(Form(), CancellationToken.None), SecretMarker, ApiKey);
+        var failure = await controller.Predict(Form(), CancellationToken.None);
+        AssertUnavailable(failure, SecretMarker, ApiKey);
+        var bodyResult = Assert.IsType<ApiResponse<object>>(Assert.IsType<ObjectResult>(failure).Value);
+        Assert.Contains("invalid-response", bodyResult.Errors);
         Assert.Equal(1, controllerHandler.Calls);
     }
 
@@ -553,14 +556,16 @@ public class FiveClassSkinGatewayTests
     [Fact]
     public async Task CallerCancellationPropagatesAndIsNotMappedToServiceUnavailable()
     {
+        using var cancellation = new CancellationTokenSource();
         var handler = new RecordingHandler(async (_, cancellationToken) =>
         {
+            // Cancel after the request reaches the handler, even on a slow test host.
+            cancellation.Cancel();
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             return OkResponse();
         });
         using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(5) };
         var controller = Controller(Service(client));
-        using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             controller.Predict(Form(), cancellation.Token));
@@ -627,5 +632,16 @@ public class FiveClassSkinGatewayTests
         Assert.Equal("auth", rateLimit!.PolicyName);
         Assert.Contains(action.GetParameters(), parameter => parameter.ParameterType == typeof(IFormFile));
         Assert.Contains(action.GetParameters(), parameter => parameter.ParameterType == typeof(CancellationToken));
+    }
+
+    [Fact]
+    public async Task AuthorizedUploadRequiresSecureOrLoopbackTransport()
+    {
+        using var client = new HttpClient(new RecordingHandler(OkResponse()));
+        using var photo = new MemoryStream([1, 2, 3]);
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            Service(client).PredictAsync(photo, "image/png", default, "authorized-research"));
+        Assert.Equal(HttpStatusCode.Forbidden, error.StatusCode);
+        Assert.Equal(0, photo.Position);
     }
 }

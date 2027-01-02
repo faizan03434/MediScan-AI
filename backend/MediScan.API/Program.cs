@@ -108,6 +108,11 @@ try
 
     builder.Services.AddAuthorization(options =>
     {
+        options.AddPolicy("ConjunctivaDemo", policy => policy
+            .RequireAuthenticatedUser()
+            .RequireRole("Admin")
+            .RequireAssertion(_ => builder.Environment.IsDevelopment()
+                && builder.Configuration.GetValue<bool>("Research:ConjunctivaDemo")));
         options.AddPolicy("WoundDemo", policy => policy
             .RequireAuthenticatedUser()
             .RequireRole("Admin")
@@ -238,6 +243,8 @@ try
     {
         client.Timeout = TimeSpan.FromSeconds(60);
     });
+    builder.Services.AddHttpClient<ConjunctivaResearchService>()
+        .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
     builder.Services.AddHttpClient<WoundResearchService>()
         .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 

@@ -1,5 +1,3 @@
-using System.Security.Claims;
-using Microsoft.AspNetCore.Mvc.Filters;
 using MediScan.Core.DTOs.Common;
 using MediScan.Core.Interfaces;
 using Microsoft.AspNetCore.Authorization;
@@ -8,7 +6,7 @@ using Microsoft.AspNetCore.RateLimiting;
 
 namespace MediScan.API.Controllers;
 
-[ApiController, Authorize(Policy = "FiveClassDemo"), TypeFilter(typeof(SyntheticSkinAuditFilter)), Route("api/v1/research/skin")]
+[ApiController, Authorize(Policy = "FiveClassDemo"), TypeFilter(typeof(ResearchUploadFilter)), Route("api/v1/research/skin")]
 public sealed class FiveClassSkinController(IFiveClassSkinResearchService service) : ControllerBase
 {
     private const long MaxImageBytes = 10 * 1024 * 1024;
@@ -36,44 +34,18 @@ public sealed class FiveClassSkinController(IFiveClassSkinResearchService servic
         try
         {
             await using var stream = image.OpenReadStream();
-            var result = await service.PredictAsync(stream, contentType, cancellationToken);
+            var result = await service.PredictAsync(stream, contentType, cancellationToken,
+                Request.Headers[ResearchUploadFilter.Header].ToString());
             return Ok(ApiResponse<FiveClassSkinResult>.Ok(result));
         }
         catch (ArgumentException)
         {
             return BadRequest(ApiResponse<object>.Fail(InvalidImageMessage));
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (ex is HttpRequestException or IOException
+            || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
-            return StatusCode(503, ApiResponse<object>.Fail(UnavailableMessage));
+            return ResearchUploadFilter.Unavailable(ex, UnavailableMessage);
         }
-        catch (HttpRequestException)
-        {
-            return StatusCode(503, ApiResponse<object>.Fail(UnavailableMessage));
-        }
-        catch (IOException)
-        {
-            return StatusCode(503, ApiResponse<object>.Fail(UnavailableMessage));
-        }
-    }
-}
-
-/// Records the operator's declaration before forwarding. This is not patient consent.
-public sealed class SyntheticSkinAuditFilter(IAuditService audit) : IAsyncActionFilter
-{
-    public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
-    {
-        var http = context.HttpContext;
-        var id = http.User.FindFirstValue(ClaimTypes.NameIdentifier);
-        if (string.IsNullOrEmpty(id) || http.Request.Headers["X-Research-Input"].ToString() != "synthetic")
-        {
-            context.Result = new BadRequestObjectResult(ApiResponse<object>.Fail("Synthetic demo input required."));
-            return;
-        }
-        var ipAddress = http.Connection.RemoteIpAddress?.ToString();
-        var userAgent = http.Request.Headers["User-Agent"].ToString();
-        await audit.LogAsync("SyntheticSkinDemoRequested", "Research", userId: id,
-            ipAddress: ipAddress, userAgent: userAgent);
-        await next();
     }
 }
