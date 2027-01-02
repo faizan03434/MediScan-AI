@@ -1,5 +1,6 @@
 // Headless Expo web transport test. No device, dataset, files or stored credentials required.
 const assert = require('node:assert/strict');
+const { Buffer } = require('node:buffer');
 const fs = require('node:fs');
 const zlib = require('node:zlib');
 const ts = require('typescript');
