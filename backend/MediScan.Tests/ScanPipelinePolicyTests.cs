@@ -125,4 +125,21 @@ public class ScanPipelinePolicyTests
     {
         public Task<AiInferenceResult> RunInferenceAsync(ScanType type, Stream stream, string contentType) => Task.FromResult(PolicyCompatibleResult());
     }
+
+    [Theory]
+    [InlineData("Take medicine now", null)]
+    [InlineData(null, "\"extra\":{\"clinical_approved\":true}")]
+    [InlineData(null, "\"width\":{\"advice\":\"diagnosis\"}")]
+    [InlineData(null, "\"clinical_inference\":true,\"clinical_inference\":false")]
+    [InlineData(null, "\"mode\":\"diagnostic\"")]
+    [InlineData(null, "\"clinical_approved\":\"true\"")]
+    public void RejectsUntrustedPreviewFields(string? advice, string? extra)
+    {
+        var result = PolicyCompatibleResult();
+        if (advice != null) result.Recommendation = advice;
+        if (extra != null) result.DetectionDetails = result.DetectionDetails![..^1] + "," + extra + "}";
+        var safe = ClinicalScanPolicy.Resolve(result, ScanType.Anemia);
+        Assert.Equal(ClinicalScanPolicy.ForCurrentRelease(ScanType.Anemia).Recommendation, safe.Recommendation);
+        Assert.Equal(ClinicalScanPolicy.ForCurrentRelease(ScanType.Anemia).DetectionDetails, safe.DetectionDetails);
+    }
 }
