@@ -16,6 +16,7 @@ import useAuthStore from '../../store/authStore';
 import Card from '../../components/common/Card';
 import { Colors } from '../../theme/colors';
 import { format } from 'date-fns';
+import { canAccessDoctorPortal, isAdminRole } from '../../utils/roleAccess';
 
 type Tab = 'patients' | 'consents';
 
@@ -24,7 +25,8 @@ export default function DoctorPortalScreen() {
   const { user } = useAuthStore();
   const [tab, setTab] = useState<Tab>('patients');
 
-  const isDoctor = user?.role === 'Doctor' || user?.role === 'Admin';
+  const isDoctor = canAccessDoctorPortal(user?.role);
+  const isAdmin = isAdminRole(user?.role);
 
   const { data: patients, isLoading: loadingPatients, refetch: refetchPatients, isRefetching: refetchingPatients } = useQuery({
     queryKey: ['myPatients'],
@@ -41,21 +43,21 @@ export default function DoctorPortalScreen() {
   if (!isDoctor) {
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: Colors.bgDark, justifyContent: 'center', alignItems: 'center', padding: 24 }}>
-        <Text style={{ fontSize: 48, marginBottom: 16 }}>🔒</Text>
+        <Text style={{ fontSize: 48, marginBottom: 16 }}>!</Text>
         <Text style={{ color: Colors.textPrimary, fontSize: 18, fontWeight: '700', textAlign: 'center' }}>
-          Doctor Access Only
+          {isAdmin ? 'Admin Account' : 'Doctor Access Only'}
         </Text>
         <Text style={{ color: Colors.textSecondary, fontSize: 14, textAlign: 'center', marginTop: 8 }}>
-          This section is for verified doctors only.{'\n'}
-          Contact admin to upgrade your account role.
+          {isAdmin
+            ? 'Administration is handled through the web-admin dashboard.'
+            : 'This section is for verified doctors only.\nContact admin to upgrade your account role.'}
         </Text>
         <TouchableOpacity onPress={() => router.back()} style={{ marginTop: 24 }}>
-          <Text style={{ color: Colors.primary }}>← Go Back</Text>
+          <Text style={{ color: Colors.primary }}>Go Back</Text>
         </TouchableOpacity>
       </SafeAreaView>
     );
   }
-
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: Colors.bgDark }}>
       {/* Header */}

@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import useAuthStore from '../../../store/authStore';
+import { canAccessDoctorPortal, isAdminRole } from '../../../utils/roleAccess';
 import {
   View, Text, ScrollView, TouchableOpacity,
   ActivityIndicator,
@@ -17,19 +19,38 @@ export default function PatientDetailScreen() {
   const { id: patientId } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const [page, setPage] = useState(1);
+  const { user } = useAuthStore();
+  const isDoctor = canAccessDoctorPortal(user?.role);
+  const isAdmin = isAdminRole(user?.role);
 
   const { data: patients } = useQuery({
     queryKey: ['myPatients'],
     queryFn: doctorService.getMyPatients,
+    enabled: isDoctor,
   });
   const patient = patients?.find(p => p.userId === patientId);
 
   const { data: scanHistory, isLoading } = useQuery({
     queryKey: ['patientScans', patientId, page],
     queryFn: () => doctorService.getPatientScans(patientId, page),
-    enabled: !!patientId,
+    enabled: isDoctor && !!patientId,
   });
 
+  if (!isDoctor) {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: Colors.bgDark, justifyContent: 'center', alignItems: 'center', padding: 24 }}>
+        <Text style={{ color: Colors.textPrimary, fontSize: 18, fontWeight: '700', textAlign: 'center' }}>
+          {isAdmin ? 'Admin Account' : 'Doctor Access Only'}
+        </Text>
+        <Text style={{ color: Colors.textSecondary, fontSize: 14, textAlign: 'center', marginTop: 8 }}>
+          {isAdmin ? 'Administration is handled through the web-admin dashboard.' : 'This section is for verified doctors only.'}
+        </Text>
+        <TouchableOpacity onPress={() => router.back()} style={{ marginTop: 24 }}>
+          <Text style={{ color: Colors.primary }}>Go Back</Text>
+        </TouchableOpacity>
+      </SafeAreaView>
+    );
+  }
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: Colors.bgDark }}>
       <ScrollView contentContainerStyle={{ paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
