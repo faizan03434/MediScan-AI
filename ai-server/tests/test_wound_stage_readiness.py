@@ -323,3 +323,32 @@ def test_missing_dataset_and_cli_report_refuses_overwrite(
     with pytest.raises(SystemExit):
         readiness.main()
     assert output.read_bytes() == before
+
+
+@pytest.mark.parametrize("extra", [None, {}, {"image_path": "../outside.png"}])
+def test_complete_manifest_plus_invalid_row_blocks_training(tmp_path, extra):
+    root = tmp_path / "dataset"
+    rows = valid_dataset(root)
+    path = write_manifest(tmp_path / "data.json", valid_manifest(rows + [extra]))
+    result = readiness.audit_dataset(root, path)
+    assert result["manifest"]["matched_rows"] == 15
+    assert not result["manifest"]["valid"] and not result["training_ready"]
+    assert "invalid_manifest_rows" in result["blockers"]
+
+
+def test_private_manifest_rows_and_paths_stay_out_of_logs(
+    tmp_path, monkeypatch, capsys
+):
+    root = tmp_path / "dataset"
+    rows = valid_dataset(root)
+    rows[0]["patient_id"] = "private-id"
+    path = write_manifest(tmp_path / "data.json", valid_manifest(rows))
+    assert "private-id" not in json.dumps(readiness.audit_dataset(root, path))
+    write_image(root / "Fresh" / "Healed" / "private-photo.png")
+    monkeypatch.setattr(sys, "argv", ["audit", str(root), "--manifest", str(path)])
+    readiness.main()
+    logged = capsys.readouterr().out
+    assert "private-id" not in logged and "private-photo" not in logged
+    report = json.loads(logged)
+    assert report["image_files"] == report["decoded_images"] == 16
+    assert "ambiguous_label_paths" in report["blockers"]

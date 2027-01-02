@@ -202,6 +202,7 @@ def _read_manifest(
             continue
         relative = candidate.as_posix()
         if relative in seen_paths:
+            invalid_rows += 1
             blockers.add("duplicate_manifest_paths")
             continue
         seen_paths.add(relative)
@@ -239,10 +240,25 @@ def _read_manifest(
                 visit_id=visit.strip(),
             )
     missing_from_manifest = sorted(set(items_by_path) - seen_paths)
+    if invalid_rows:
+        blockers.add("invalid_manifest_rows")
     if missing_files:
         blockers.add("manifest_rows_missing_file")
     if missing_from_manifest:
         blockers.add("images_missing_from_manifest")
+    info["valid"] = not any(
+        (
+            invalid_rows,
+            invalid_stages,
+            invalid_splits,
+            invalid_identities,
+            missing_files,
+            missing_from_manifest,
+            not info["label_provenance"],
+            not info["patient_identity_verified"],
+            not info["stage_definitions"],
+        )
+    )
     info.update(
         missing_manifest_files=missing_files,
         images_missing_from_manifest=missing_from_manifest,
@@ -332,8 +348,10 @@ def audit_dataset(
     root_resolved = root.resolve()
     scanned = _scan(root, root_resolved)
     items = scanned["items"]
-    report["image_files"] = len(items) + len(scanned["invalid_images"])
-    report["decoded_images"] = len(items)
+    report["image_files"] = (
+        len(items) + len(scanned["invalid_images"]) + len(scanned["ambiguous_paths"])
+    )
+    report["decoded_images"] = len(items) + len(scanned["ambiguous_paths"])
     report["invalid_images"] = scanned["invalid_images"]
     report["ambiguous_paths"] = scanned["ambiguous_paths"]
     report["healing_label_directories"] = scanned["healing_directories"]
@@ -348,7 +366,7 @@ def audit_dataset(
     manifest_info: dict[str, Any] | None = None
     if manifest_path is not None:
         manifest_info = _read_manifest(Path(manifest_path), items_by_path, blockers)
-        rows = manifest_info.get("rows", {})
+        rows = manifest_info.pop("rows", {})
         for item in items:
             # The manifest is authoritative: never fall back to folder names
             # for images that are missing or have an invalid manifest row.
@@ -494,8 +512,23 @@ def main() -> None:
         if args.output.exists():
             raise SystemExit("Refusing to overwrite existing readiness report")
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(text + "\n", encoding="utf-8")
-    print(text)
+        with args.output.open("x", encoding="utf-8") as dest:
+            dest.write(text + "\n")
+    # Never copy filenames, free text or record identifiers to console logs.
+    public = (
+        "task",
+        "image_files",
+        "decoded_images",
+        "counts_by_split",
+        "identity_checks",
+        "duplicate_summary",
+        "blockers",
+        "training_ready",
+        "clinical_ready",
+        "five_stage_model_trained",
+        "stage_inference_enabled",
+    )
+    print(json.dumps({key: report[key] for key in public}, sort_keys=True))
 
 
 if __name__ == "__main__":

@@ -19,7 +19,8 @@ public sealed class WoundResearchController(WoundResearchService service, IAudit
         if (string.IsNullOrWhiteSpace(id) || Request.Headers["X-Research-Input"].ToString() != "synthetic")
             return BadRequest(ApiResponse<object>.Fail("Synthetic demo input required."));
         var media = image?.ContentType?.Split(';')[0].Trim().ToLowerInvariant();
-        if (image == null || image.Length is <= 0 or > 10485760
+        if (image == null || Request.Form.Files.Count != 1 || Request.Form.Count != 0
+            || image.Length is <= 0 or > 10485760
             || media is not ("image/png" or "image/jpeg" or "image/webp"))
             return BadRequest(ApiResponse<object>.Fail("Invalid demo image."));
         await audit.LogAsync("SyntheticWoundDemoRequested", "Research", userId: id,

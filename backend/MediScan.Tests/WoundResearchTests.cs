@@ -37,7 +37,7 @@ public sealed class WoundResearchTests
         Assert.Throws<HttpRequestException>(() => WoundResearchService.Parse(Encoding.UTF8.GetBytes("[]")));
     }
 
-    private static async Task<HttpResponseMessage> Post(HttpClient client, bool declare = true)
+    private static async Task<HttpResponseMessage> Post(HttpClient client, bool declare = true, bool duplicate = false)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/research/wound/segment");
         if (declare) request.Headers.Add("X-Research-Input", "synthetic");
@@ -45,6 +45,8 @@ public sealed class WoundResearchTests
         var file = new ByteArrayContent(Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAIAAABt+uBvAAABAklEQVR4nO3aQQ1CQRBEQSyBVJxgCC04IAT+9DRQyRPQW9ed0/121ZNO6wvKAwQIECBAxQECBAgQoOIAAQIECFBxgAABAgSoOECAAAECVBwgQF8NdD1fXukfgV6kWWdaAHqDZpEpDfShTt4oB3QITZ4pBHS4TswoATSkkzECtA00qhMwmgUK6EwbAdoDiumMGgFaAgrrzBkBAgQIECBAgAABAgQIEKDfAcobDb0C0B5Q0mjuCYBWgTJGo/v9iwHqB5ozCix33VEDdCBTcrALsz6gt5lWdrpy7QbqDxAgQIAAFQcIECBAgIoDBAgQIEDFAQIECBCg4gABAgQIUHGAAH3WAxbb9R+neJyGAAAAAElFTkSuQmCC"));
         file.Headers.ContentType = new MediaTypeHeaderValue("image/png");
         data.Add(file, "image", "synthetic.png");
+        if (duplicate)
+            data.Add(new ByteArrayContent([1, 2]), "image", "extra.png");
         request.Content = data;
         return await client.SendAsync(request);
     }
@@ -84,6 +86,8 @@ public sealed class WoundResearchTests
             client.DefaultRequestHeaders.Authorization = new("Bearer",await host.LoginAsync(client,admin));
             using var missing = await Post(client,false);
             Assert.Equal(HttpStatusCode.BadRequest,missing.StatusCode);
+            using var multiple = await Post(client, duplicate: true);
+            Assert.Equal(HttpStatusCode.BadRequest, multiple.StatusCode);
             using var response = await Post(client);
             Assert.Equal(loaded ? HttpStatusCode.OK : HttpStatusCode.ServiceUnavailable,response.StatusCode);
             var body = await response.Content.ReadAsStringAsync();
