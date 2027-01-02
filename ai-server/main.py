@@ -24,6 +24,7 @@ from routers import (
     research_skin,
     five_class_skin,
     anemia_conjunctiva_research,
+    wound,
 )
 from services.five_class_skin_inference import FiveClassSkinInferenceService
 from services.skin_inference import SkinInferenceService
@@ -93,6 +94,12 @@ async def lifespan(app: FastAPI):
         except Exception as exc:
             logger.warning("Anaemia ROI disabled", reason=type(exc).__name__)
 
+    app.state.wound_research = None
+    try:
+        app.state.wound_research = wound.initialize(settings)
+    except Exception as exc:
+        logger.warning("Wound research disabled", reason=type(exc).__name__)
+
     yield  # App running
 
     logger.info("MediScan AI Server shutting down")
@@ -161,6 +168,7 @@ app.include_router(screening_preview.router)
 app.include_router(research_skin.router)
 app.include_router(five_class_skin.router)
 app.include_router(anemia_conjunctiva_research.router)
+app.include_router(wound.router)
 app.include_router(document_ocr.router)
 app.include_router(model_status.router)
 

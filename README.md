@@ -24,7 +24,7 @@ MediScan AI is a final-year engineering project for guided image capture, consen
 | --- | --- | --- |
 | Skin | [Five-class internal evaluation](docs/skin-internal-results.md) and [synthetic demo](docs/skin-research.md) from [PR #9](https://github.com/faizan03434/MediScan-AI/pull/9), merged into `Bilal` | Independent lesion and device evaluation, validated abstention |
 | Anaemia | [Grouped conjunctiva segmentation and paired ROI study](docs/ANEMIA_PHASE3C.md), [cross-site Hb experiments](docs/ANEMIA_PHASE2.md) | Reliable capture-to-Hb transfer and validated binary screening |
-| Wound | [Research overview](docs/AI_RESEARCH.md) and binary mask experiments | Five-stage classification and coin-calibrated area |
+| Wound | [Binary U-Net study, synthetic demo and offline reference calibration](docs/WOUND_RESEARCH.md) | Five-stage classification and coin-calibrated area |
 
 Check the branch before following research instructions. Integration targets `Bilal`. A merge there does not update `main`.
 
@@ -198,7 +198,10 @@ The validation figures above are separate from the held-out results. See the [hi
 
 ### Wound research
 
-- **Binary segmentation U-Net:** latest original-mask **validation Dice 0.6983** and **IoU 0.5775** on 109 validation masks. Provider test masks are unavailable and patient identity is unverified.
+- **Development demo.** The [wound protocol](docs/WOUND_RESEARCH.md) covers the 96-pixel CPU baseline, verified 256-pixel development replay, restricted synthetic gateway and digital calibration fixtures. The API returns pixel counts only. Stage and physical area remain unavailable. Ordinary mobile scans stay inconclusive.
+- **256-pixel development candidate:** on the same 109 development-validation masks, mean Dice **0.7536** / IoU **0.6465** versus the 96-pixel baseline's **0.6320** / **0.5030**. Architecture, initialization, optimization, loss and resolution changed together; patient independence is unverified and no test set or clinical validation was evaluated. It produced three zero-overlap masks, one of them empty. The default demo remains the 96-pixel model.
+
+- **Historical 128-pixel U-Net:** original-mask **validation Dice 0.6983** and **IoU 0.5775** on 109 validation masks. Provider test masks are unavailable and patient identity is unverified.
 - **Boundary:** this is mask-overlap research, not five-stage healing classification and not coin-calibrated area in cm². Dice and IoU are not classification accuracy.
 
 ### Other exploratory work

@@ -108,6 +108,11 @@ try
 
     builder.Services.AddAuthorization(options =>
     {
+        options.AddPolicy("WoundDemo", policy => policy
+            .RequireAuthenticatedUser()
+            .RequireRole("Admin")
+            .RequireAssertion(_ => builder.Environment.IsDevelopment()
+                && builder.Configuration.GetValue<bool>("Research:WoundDemo")));
         options.AddPolicy("FiveClassDemo", policy => policy
             .RequireAuthenticatedUser()
             .RequireRole("Admin")
@@ -233,6 +238,9 @@ try
     {
         client.Timeout = TimeSpan.FromSeconds(60);
     });
+    builder.Services.AddHttpClient<WoundResearchService>()
+        .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+
     builder.Services.AddHttpClient<IFiveClassSkinResearchService, FiveClassSkinResearchService>(client =>
     {
         client.Timeout = TimeSpan.FromSeconds(60);

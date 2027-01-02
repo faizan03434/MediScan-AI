@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     anemia_conjunctiva_checkpoint_path: str = ""
     anemia_conjunctiva_checkpoint_sha256: str = ""
 
+    wound_checkpoint_path: str = ""
+    wound_checkpoint_sha256: str = ""
+
     # Confidence thresholds
     anemia_confidence_threshold: float = 0.5
     skin_confidence_threshold: float = 0.5
