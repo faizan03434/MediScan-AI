@@ -196,7 +196,8 @@ The validation figures above are separate from the held-out results. See the [hi
 
 ### Wound research
 
-- **Development demo.** The [wound protocol](docs/WOUND_RESEARCH.md) covers the 96-pixel CPU baseline, paired 256-pixel experiment protocol, restricted synthetic gateway and digital calibration fixtures. The API returns pixel counts only. Stage and physical area remain unavailable. Ordinary mobile scans stay inconclusive.
+- **Development demo.** The [wound protocol](docs/WOUND_RESEARCH.md) covers the 96-pixel CPU baseline, verified 256-pixel development replay, restricted synthetic gateway and digital calibration fixtures. The API returns pixel counts only. Stage and physical area remain unavailable. Ordinary mobile scans stay inconclusive.
+- **256-pixel development candidate:** on the same 109 development-validation masks, mean Dice **0.7536** / IoU **0.6465** versus the 96-pixel baseline's **0.6320** / **0.5030**. Architecture, initialization, optimization, loss and resolution changed together; patient independence is unverified and no test set or clinical validation was evaluated. It produced one empty prediction and three zero-overlap masks. The default demo remains the 96-pixel model.
 
 - **Historical 128-pixel U-Net:** original-mask **validation Dice 0.6983** and **IoU 0.5775** on 109 validation masks. Provider test masks are unavailable and patient identity is unverified.
 - **Boundary:** this is mask-overlap research, not five-stage healing classification and not coin-calibrated area in cm². Dice and IoU are not classification accuracy.

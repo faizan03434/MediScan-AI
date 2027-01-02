@@ -32,13 +32,13 @@ A manifest must declare `label_provenance`, all five `stage_definitions`, `patie
 
 ### Standalone Kaggle bundle reproducibility
 
-From `ai-server`, the queued 256-pixel development kernel can be regenerated from this branch without datasets, weights or credentials:
+From `ai-server`, the 256-pixel development kernel can be regenerated from this branch without datasets, weights or credentials:
 
 ```sh
 python -m wound_research.phase2 "$ARCHIVE" "$BASE/manifest.json" "$NEW_KERNEL" --bundle "$JOB"
 ```
 
-With archive SHA-256 `c64a2c198203e173d69213c1de13a857090578b69740f02246117ff56e441ccd` and manifest SHA-256 `8e4624b0fe64cc615f3c0e0ce21620b2d629893df87fb209d7513eb4dbd8f856`, regeneration on 2 January 2027 produced `train.py` byte-identical to `phase2-01/kernel/train.py` (SHA-256 `748760e355ad26cf0e23382eac5093c39373519d5af86ff22539062619422fc5`) and `kernel-metadata.json` byte-identical as well (SHA-256 `ba6d848551070813cdc3c83c880700b03d6672a026210c9e2b07fe7639f40bd0`). The embedded selector contains 554 keys and development content digest `70813738e1c877050cb5d12885a3a293e6060ce9b1a9891a5cde43e8109122dd`. The generated metadata remains private, GPU-enabled and reads only the public CO2Wounds-V2 mirror.
+With archive SHA-256 `c64a2c198203e173d69213c1de13a857090578b69740f02246117ff56e441ccd` and manifest SHA-256 `8e4624b0fe64cc615f3c0e0ce21620b2d629893df87fb209d7513eb4dbd8f856`, regeneration on 2 January 2027 produced `train.py` byte-identical to `phase2-01/kernel/train.py` (SHA-256 `748760e355ad26cf0e23382eac5093c39373519d5af86ff22539062619422fc5`) and `kernel-metadata.json` byte-identical as well (SHA-256 `ba6d848551070813cdc3c83c880700b03d6672a026210c9e2b07fe7639f40bd0`). The embedded selector contains 554 keys and development content digest `70813738e1c877050cb5d12885a3a293e6060ce9b1a9891a5cde43e8109122dd`. The generated metadata remains private, GPU-enabled and reads only the public CO2Wounds-V2 mirror. Regeneration on Windows writes CRLF line endings in the generated file, while Kaggle executed its LF-normalized copy; the queued run recorded that LF source digest (`f0c7c43cabd2836e3db84b452e27e688f27c6b53fcbda72f842c99d649cc6c24`) in `plan.json`, and replay verifies the normalized digest.
 
 ## Development experiment
 
@@ -90,7 +90,7 @@ The largest errors concentrate in images with small foreground regions. Relative
 
 The small-wound group was identified after inspecting the baseline. This is a development comparison with repeated validation selection. Cross-partition exact RGB groups were excluded *before* checking for contradictory labels within one partition. The near-match filter used validation image similarity. Validation masks were checked for integrity and within-validation conflicts. No validation mask size or model outcome selected individual training examples. Filtering with access to both image pools and uncertain patient overlap preclude an independent evaluation claim.
 
-Local CPU smoke verified all 554 pairs and one optimizer step on two training examples. A smoke run supplies no validation score. The default demo instructions below use the separately trained 96-pixel model.
+Local CPU smoke verified all 554 pairs and one optimizer step on two training examples. A smoke run supplies no validation score.
 
 The fixed candidate uses ImageNet MobileNetV3-Small through block 11 with four skip connections (strides 2, 4, 8 and 16), GroupNorm and SiLU decoder blocks, and a binary logit output. Fine-tune the encoder at 0.0001 and train the decoder at 0.001 with AdamW, decay 0.001, batch 16, FP32 and seed 42. Use RGB bicubic 256-square inputs with ImageNet normalization, nearest binary targets and paired horizontal flips with probability 0.5 during training. BCE plus **per-image** soft Dice gives small foregrounds their own overlap term. Select the earliest maximum mean resized validation Dice over at most 24 epochs, patience seven. Encoder, initialization, optimization, loss and resolution all change together. GPU and CPU results can vary.
 
@@ -106,6 +106,31 @@ python -m wound_research.compare "$ARCHIVE" "$BASE" "$DOWNLOAD/fit" "$KERNEL/tra
 ```
 
 The bundle contains code, private kernel metadata, hashed stem selectors and a single digest of ordered development file hashes. The worker mounts the public mirror directly and requires CUDA. It reads only selected pairs and checks content before the first update. Internet access fetches the pinned encoder. Use `--fit` instead of `--smoke` for local training and use the local source file as the replay script. Obtain `PIN` from the trusted run record, verify the downloaded bytes and retain the script alongside the checkpoint. The paired comparison requires the archived baseline artifact hashes. It verifies history, selection, source and checkpoint, replays original dimensions with bilinear logits at threshold 0.5 and saves per-image results, private overlays and summary checksums. Groups use the original reference foreground fraction. Precision is zero for an empty prediction.
+
+### Verified development replay, 2 January 2027
+
+The queued private kernel `muhammadbilal561/mediscan-wound-dev-256-0102` completed on a Tesla T4 (Python 3.13.16, PyTorch 2.11.0+cu130, torchvision 0.26.0+cu130, NumPy 2.1.3, Pillow 13.0.0). It trained 23 epochs and early-stopped with selected epoch 16 (resized validation Dice 0.75346). The downloaded checkpoint SHA-256 `2d1e31b101fc174be4cc4b0fcf77da0443d767fe337b2ac9be98dc2aebacfdf7` matched the selected pin, passed weights-only loading and the contract and manifest checks, and replayed locally on CPU with PyTorch 2.4.1. The table compares this candidate with the 96-pixel baseline on the same 109 original-size validation masks. These are development-validation figures only; no test set was evaluated and patient independence is unverified.
+
+| Validation metric | 96-pixel baseline | 256-pixel candidate |
+| --- | ---: | ---: |
+| Images | 109 | 109 |
+| Mean Dice | 0.63205 | 0.75357 |
+| Mean IoU | 0.50304 | 0.64646 |
+| Mean precision | 0.59252 | 0.76593 |
+| Mean recall | 0.76962 | 0.79179 |
+| Empty predictions | 0 | 1 |
+| Zero-overlap masks | 2 | 3 |
+| Mean relative pixel-area error | 103.57% | 44.07% |
+
+| Reference coverage | Images | Baseline Dice / IoU | Candidate Dice / IoU | Candidate precision / recall | Zero overlap (baseline / candidate) | Candidate empty |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Below 1% | 10 | 0.2261 / 0.1461 | 0.4378 / 0.3221 | 0.3897 / 0.6503 | 2 / 1 | 0 |
+| 1% to below 5% | 37 | 0.5293 / 0.3864 | 0.7212 / 0.6042 | 0.7357 / 0.7712 | 0 / 1 | 1 |
+| At least 5% | 62 | 0.7589 / 0.6302 | 0.8238 / 0.7240 | 0.8447 / 0.8269 | 0 / 1 | 0 |
+
+Encoder architecture, initialization, optimization, loss and resolution all changed together; this paired development comparison does not isolate the effect of resolution. The candidate has more empty or zero-overlap predictions than the baseline (one empty prediction and three zero-overlap masks versus none and two), so higher aggregate overlap does not remove small-wound failures. The verified checkpoint is not included in Git and is not the default demo model. Selected checkpoint SHA-256: `2d1e31b101fc174be4cc4b0fcf77da0443d767fe337b2ac9be98dc2aebacfdf7`.
+
+The 256-pixel candidate checkpoint and replay outputs remain private. The default demo instructions below use the separately trained 96-pixel model.
 
 ## Offline planar calibration
 

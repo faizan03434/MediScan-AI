@@ -16,6 +16,11 @@ from .phase2 import MANIFEST, PLAN, inputs
 BASE = "cd6b71ddd636fcbf3e883c532bde16878123f3b123b05dfd72a53ca237ec28fc"
 
 
+def source_digest(path):
+    """Hash the canonical LF text; Kaggle normalizes CRLF before execution."""
+    return digest(path.read_text(encoding="utf8").encode("utf8"))
+
+
 def verified(folder, name, pin):
     raw = (folder / name).read_bytes()
     if digest(raw) != pin:
@@ -66,7 +71,7 @@ def compare(archive, baseline, fit, script, pin, out):
         any(plan[k] != v for k, v in PLAN.items())
         or plan["smoke"]
         or plan["content"] != spec["content"]
-        or plan["code"] != digest(script.read_bytes())
+        or plan["code"] != source_digest(script)
         or selection["pin"] != pin
         or selection["best"] != max(history, key=lambda r: r["dice"])
         or [r["epoch"] for r in history] != list(range(1, len(history) + 1))

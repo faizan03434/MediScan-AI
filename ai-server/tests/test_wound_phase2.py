@@ -9,7 +9,7 @@ import pytest
 import torch
 
 from wound_research import phase2
-from wound_research.compare import breakdown
+from wound_research.compare import breakdown, source_digest
 from wound_research.measurement import Reference, measure, frame_id
 from wound_research.model import load, digest, segment
 from wound_research.phantom import experiment
@@ -106,6 +106,14 @@ def test_planar_phantom_sensitivity():
     s = experiment()["summary"]
     assert s["0"]["n"] == 9
     assert 0 < s["0"]["mae_cm2"] < s["1"]["mae_cm2"]
+
+
+def test_source_digest_accepts_normalized_newlines(tmp_path):
+    lf = tmp_path / "lf.py"
+    crlf = tmp_path / "crlf.py"
+    lf.write_bytes(b"a = 1\nb = 2\n")
+    crlf.write_bytes(b"a = 1\r\nb = 2\r\n")
+    assert source_digest(lf) == source_digest(crlf)
 
 
 def test_bundle_generates_private_compilable_kernel(tmp_path):
