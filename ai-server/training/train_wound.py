@@ -1,7 +1,8 @@
 """
 Wound Healing Stage Classification Training
 ============================================
-Dataset: Wound Healing Stages (Kaggle)
+Legacy folder-label prototype only. Source availability and stage definitions unverified.
+Proposed dataset: Wound Healing Stages (Kaggle)
   kaggle datasets download -d syedaadnanali99/wound-healing-stages
 
 Classes:
@@ -24,7 +25,6 @@ import torch.nn as nn
 from torch.utils.data import DataLoader, Dataset
 from torchvision import transforms
 from PIL import Image
-import timm
 from pathlib import Path
 from sklearn.model_selection import train_test_split
 
@@ -36,7 +36,7 @@ ALT_CLASS_DIRS = {
     "Fresh":   ["Fresh", "Acute", "acute", "fresh"],
     "Granulating": ["Granulating", "Granulation", "granulating"],
     "Infected":    ["Infected", "infected", "INFECTED"],
-    "Healed":      ["Healed", "Healing", "healed"],
+    "Healed":      ["Healed", "healed"],
 }
 
 
@@ -66,6 +66,8 @@ class WoundDataset(Dataset):
 
 def load_samples(data_dir: str):
     base = Path(data_dir)
+    # Case aliases can resolve to one directory. Healing does not imply healed.
+    seen = {}
     samples = []
     for label, cls in enumerate(CLASS_DIRS):
         candidates = ALT_CLASS_DIRS[cls]
@@ -75,7 +77,15 @@ def load_samples(data_dir: str):
                 if cls_dir.exists():
                     for ext in ["*.jpg", "*.png", "*.jpeg"]:
                         for p in cls_dir.glob(ext):
-                            samples.append((str(p), label))
+                            path = p.resolve(strict=True)
+                            if not path.is_relative_to(base.resolve()):
+                                raise ValueError("Stage image outside dataset")
+                            if path in seen:
+                                if seen[path] != label:
+                                    raise ValueError("Contradictory stage folders")
+                                continue
+                            seen[path] = label
+                            samples.append((str(path), label))
                     break
     return samples
 
@@ -89,6 +99,9 @@ def train(data_dir: str, epochs: int = 40, batch_size: int = 32, lr: float = 1e-
         print(f"No images found in {data_dir}. Run dataset_setup.py first.")
         return
 
+    if {label for _, label in all_samples} != set(WOUND_CLASSES):
+        raise ValueError("All five separately labelled stage folders are required")
+    import timm
     print(f"Total wound images: {len(all_samples)}")
     labels = [s[1] for s in all_samples]
     train_s, val_s = train_test_split(all_samples, test_size=0.2, stratify=labels, random_state=42)

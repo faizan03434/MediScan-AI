@@ -82,9 +82,9 @@ public sealed class FastAiServerFixture : IAsyncLifetime
 
     public Task InitializeAsync() => StartAsync(null);
 
-    internal async Task StartAsync(string? checkpoint)
+    internal async Task StartAsync(string? checkpoint, string? woundPath = null, string? woundPin = null)
     {
-        _checkpoint = checkpoint;
+        _checkpoint = checkpoint ?? woundPath;
         var repoRoot = FindRepoRoot();
         var aiServerDir = Path.Combine(repoRoot, "ai-server");
         var python = ResolvePythonExecutable(aiServerDir);
@@ -115,6 +115,8 @@ public sealed class FastAiServerFixture : IAsyncLifetime
         psi.ArgumentList.Add(port.ToString());
         psi.ArgumentList.Add("--log-level");
         psi.ArgumentList.Add("warning");
+        psi.Environment["AI_WOUND_CHECKPOINT_PATH"] = woundPath ?? "";
+        psi.Environment["AI_WOUND_CHECKPOINT_SHA256"] = woundPin ?? "";
         psi.Environment["AI_FIVE_CLASS_SKIN_CHECKPOINT_PATH"] = checkpoint ?? "";
         psi.Environment["AI_API_KEY"] = ApiKey;
         psi.Environment["AI_ENVIRONMENT"] = "development";

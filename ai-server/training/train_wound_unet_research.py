@@ -11,7 +11,7 @@ from PIL import Image
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
-from train_medical_pilots import ROOT, checked_path
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def block(inputs, outputs):
@@ -68,6 +68,10 @@ def load_initial(model, initial, manifest_hash):
 
 def run(epochs, patience, output, size=96, initial=None, learning_rate=.0005,
         per_image_dice=False, spatial_augmentation=False):
+    if __package__:
+        from .train_medical_pilots import checked_path
+    else:
+        from train_medical_pilots import checked_path
     if epochs < 1 or patience < 1 or output.exists():
         raise ValueError('Positive epochs/patience and immutable new output required')
     if size < 32 or size > 512 or size % 4 or not 0 < learning_rate <= .01:
