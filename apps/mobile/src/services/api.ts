@@ -56,7 +56,9 @@ api.interceptors.response.use(
   async (error: AxiosError) => {
     const originalRequest = error.config as InternalAxiosRequestConfig & { _retry?: boolean };
 
+    // Research uploads always require a fresh operator action. Never replay on refresh.
     if (error.response?.status === 401 && originalRequest && !originalRequest._retry
+        && !originalRequest.url?.startsWith('/research/')
         && (!originalRequest.url?.startsWith('/auth/') || originalRequest.url === '/auth/profile')) {
       originalRequest._retry = true;
       if (isRefreshing) {

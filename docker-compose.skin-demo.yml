@@ -1,0 +1,12 @@
+services:
+  ai-server:
+    environment:
+      AI_API_KEY: ${AI_SERVER_API_KEY:?supply a generated internal key}
+      AI_FIVE_CLASS_SKIN_CHECKPOINT_PATH: /app/demo.pth
+    volumes:
+      - type: bind
+        source: ${MEDISCAN_DEMO_CHECKPOINT:?set private host file}
+        target: /app/demo.pth
+        read_only: true
+        bind:
+          create_host_path: false

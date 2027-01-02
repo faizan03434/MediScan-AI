@@ -24,54 +24,59 @@ public static class ClinicalScanPolicy
         NextScanDays = null
     };
 
-    // The release policy is the only result this release may surface. An upstream
-    // result is preserved only when it is policy-compatible: it must already be
-    // the release policy result (same detection text, zero confidence, no
-    // next-scan guidance) and its details must not claim clinical approval.
-    // Anything else fails closed to the release policy.
-    public static bool IsPolicyCompatible(AiInferenceResult? result)
+    // Accept only known preview text and flat, typed metadata from screening_preview.
+    // Apply the same rules to fresh responses and previously stored records.
+    public static bool IsPolicyCompatible(AiInferenceResult? result, ScanType? type = null)
     {
-        if (result is null) return false;
-        var policy = ForCurrentRelease(ScanType.Anemia);
-        if (!string.Equals(result.DetectionResult, policy.DetectionResult, StringComparison.Ordinal))
+        var policy = ForCurrentRelease(type ?? ScanType.Anemia);
+        if (result is null || result.DetectionResult != policy.DetectionResult
+            || result.ConfidenceScore != 0 || result.NextScanDays.HasValue)
             return false;
-        if (result.ConfidenceScore != policy.ConfidenceScore)
+        if (result.Recommendation != policy.Recommendation && result.Recommendation is not (
+            "Photo saved for your history." or
+            "Photo saved for your history. This preview cannot determine disease." or
+            "Photo saved for your history. This preview cannot determine disease, severity, healing or which medicine is suitable. Review symptoms and any prescription with a licensed clinician. Do not delay care while waiting for a rescan."))
             return false;
-        if (result.NextScanDays.HasValue)
-            return false;
-        if (result.DetectionDetails != null && ClaimsClinicalApproval(result.DetectionDetails))
-            return false;
-        return true;
-    }
 
-    // Resolve applies the release policy exactly once: the supplied result is
-    // kept only if it is policy-compatible; otherwise the fail-closed policy
-    // result is returned.
-    public static AiInferenceResult Resolve(AiInferenceResult? candidate, ScanType type)
-    {
-        if (IsPolicyCompatible(candidate))
-            return candidate!;
-        return ForCurrentRelease(type);
-    }
-
-    private static bool ClaimsClinicalApproval(string? detailsJson)
-    {
-        if (string.IsNullOrWhiteSpace(detailsJson)) return false;
+        if (result.DetectionDetails is not { Length: > 0 and <= 2048 } details) return false;
         try
         {
-            using var doc = JsonDocument.Parse(detailsJson);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object) return false;
-            foreach (var prop in doc.RootElement.EnumerateObject())
+            using var doc = JsonDocument.Parse(details);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("module", out var module)
+                || module.ValueKind != JsonValueKind.String
+                || !Enum.GetValues<ScanType>().Any(t => (!type.HasValue || t == type) && Module(t) == module.GetString()))
+                return false;
+            var modality = module.GetString() == "retina" ? "fundus" : "external_photo";
+            var seen = new HashSet<string>();
+            foreach (var field in root.EnumerateObject())
             {
-                if ((prop.Name == "clinical_inference" || prop.Name == "clinical_approved") && prop.Value.ValueKind == JsonValueKind.True)
-                    return true;
+                var value = field.Value;
+                if (!seen.Add(field.Name)) return false;
+                var valid = field.Name switch
+                {
+                    "module" => true,
+                    "mode" => value.ValueEquals("research_preview"),
+                    "status" => value.ValueEquals("not_clinically_validated"),
+                    "expected_image_modality" => value.ValueEquals(modality),
+                    "width" or "height" => value.ValueKind == JsonValueKind.Number
+                        && value.TryGetInt32(out var size) && size is > 0 and <= 65535,
+                    "research_preview" => value.ValueKind == JsonValueKind.True,
+                    "clinical_inference" or "clinical_approved" or "comparison_eligible" or
+                    "comparison_supported" or "prescription_supported" or "image_modality_verified"
+                        => value.ValueKind == JsonValueKind.False,
+                    _ => false
+                };
+                if (!valid) return false;
             }
+            return seen.Contains("clinical_inference");
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
             return false;
         }
-        catch (JsonException)
-        {
-            // Unparseable details cannot be verified, so fail closed.
-            return true;
-        }
     }
+
+    public static AiInferenceResult Resolve(AiInferenceResult? candidate, ScanType type) =>
+        IsPolicyCompatible(candidate, type) ? candidate! : ForCurrentRelease(type);
 }

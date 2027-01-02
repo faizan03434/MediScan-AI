@@ -39,6 +39,12 @@ jobs:
         working-directory: apps/mobile
         run: npm run lint
 
+      - name: Research upload and role checks
+        working-directory: apps/mobile
+        run: |
+          node scripts/test-research-scan.cjs
+          npm run test:role-nav
+
       - name: Capture stability checks
         working-directory: apps/mobile
         run: npm run test:capture

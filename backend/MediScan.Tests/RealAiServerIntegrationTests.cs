@@ -31,8 +31,8 @@ namespace MediScan.Tests;
 // then exercises real HttpClient transport (AiInferenceService +
 // SanitizedImageStorageService) and a full scan orchestration path against
 // disposable SQLite/temp storage. No SCIN/patient data/external APIs.
-// No model training/loading changes; the research skin model is explicitly
-// disabled in the test process so no checkpoint is loaded.
+// The default fixture disables all skin checkpoints. Only the explicit
+// five-class demo host may supply a pinned local checkpoint.
 public sealed class FastAiServerFixture : IAsyncLifetime
 {
     private Process? _server;
@@ -77,8 +77,15 @@ public sealed class FastAiServerFixture : IAsyncLifetime
             $"Checked: {string.Join(", ", candidates.Select(path => $"'{path}'"))}.");
     }
 
-    public async Task InitializeAsync()
+    internal bool SensitiveOutput { get; private set; }
+    private string[] _checkpoints = [];
+
+    public Task InitializeAsync() => StartAsync(null);
+
+    internal async Task StartAsync(string? checkpoint, string? woundPath = null, string? woundPin = null,
+        string? roiPath = null, string? roiPin = null, bool allowAuthorized = false)
     {
+        _checkpoints = [.. new[] { checkpoint, woundPath, roiPath }.OfType<string>().Where(p => p.Length > 0)];
         var repoRoot = FindRepoRoot();
         var aiServerDir = Path.Combine(repoRoot, "ai-server");
         var python = ResolvePythonExecutable(aiServerDir);
@@ -109,6 +116,12 @@ public sealed class FastAiServerFixture : IAsyncLifetime
         psi.ArgumentList.Add(port.ToString());
         psi.ArgumentList.Add("--log-level");
         psi.ArgumentList.Add("warning");
+        psi.Environment["AI_ALLOW_AUTHORIZED_IMAGES"] = allowAuthorized.ToString();
+        psi.Environment["AI_ANEMIA_CONJUNCTIVA_CHECKPOINT_PATH"] = roiPath ?? "";
+        psi.Environment["AI_ANEMIA_CONJUNCTIVA_CHECKPOINT_SHA256"] = roiPin ?? "";
+        psi.Environment["AI_WOUND_CHECKPOINT_PATH"] = woundPath ?? "";
+        psi.Environment["AI_WOUND_CHECKPOINT_SHA256"] = woundPin ?? "";
+        psi.Environment["AI_FIVE_CLASS_SKIN_CHECKPOINT_PATH"] = checkpoint ?? "";
         psi.Environment["AI_API_KEY"] = ApiKey;
         psi.Environment["AI_ENVIRONMENT"] = "development";
         psi.Environment["AI_DEBUG"] = "false";
@@ -151,7 +164,7 @@ public sealed class FastAiServerFixture : IAsyncLifetime
             ["Storage:LocalFallback:BasePath"] = storageRoot ?? ""
         }).Build();
 
-    private async Task StopServerAsync()
+    internal async Task StopServerAsync()
     {
         var server = _server;
         _server = null;
@@ -175,7 +188,12 @@ public sealed class FastAiServerFixture : IAsyncLifetime
     {
         if (string.IsNullOrWhiteSpace(data)) return;
         // Never retain the test key or arbitrary binary content in diagnostics.
-        var safe = data.Replace(ApiKey, "[redacted]", StringComparison.Ordinal);
+        if (data.Contains(ApiKey) || _checkpoints.Any(data.Contains))
+        {
+            SensitiveOutput = true;
+            return;
+        }
+        var safe = data;
         if (safe.Length > 500) safe = safe[..500];
         lock (_outputLock)
         {
