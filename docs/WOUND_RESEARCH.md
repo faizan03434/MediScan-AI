@@ -128,7 +128,7 @@ The queued private kernel `muhammadbilal561/mediscan-wound-dev-256-0102` complet
 | 1% to below 5% | 37 | 0.5293 / 0.3864 | 0.7212 / 0.6042 | 0.7357 / 0.7712 | 0 / 1 | 1 |
 | At least 5% | 62 | 0.7589 / 0.6302 | 0.8238 / 0.7240 | 0.8447 / 0.8269 | 0 / 1 | 0 |
 
-Encoder architecture, initialization, optimization, loss and resolution all changed together; this paired development comparison does not isolate the effect of resolution. The candidate has more empty or zero-overlap predictions than the baseline (one empty prediction and three zero-overlap masks versus none and two), so higher aggregate overlap does not remove small-wound failures. The verified checkpoint is not included in Git and is not the default demo model. Selected checkpoint SHA-256: `2d1e31b101fc174be4cc4b0fcf77da0443d767fe337b2ac9be98dc2aebacfdf7`.
+Encoder architecture, initialization, optimization, loss and resolution all changed together; this paired development comparison does not isolate the effect of resolution. The candidate has more empty or zero-overlap predictions than the baseline (three zero-overlap masks, one of them empty, versus none empty and two zero-overlap), so higher aggregate overlap does not remove small-wound failures. The verified checkpoint is not included in Git and is not the default demo model. Selected checkpoint SHA-256: `2d1e31b101fc174be4cc4b0fcf77da0443d767fe337b2ac9be98dc2aebacfdf7`.
 
 The 256-pixel candidate checkpoint and replay outputs remain private. The default demo instructions below use the separately trained 96-pixel model.
 
